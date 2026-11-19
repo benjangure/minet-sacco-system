@@ -145,7 +145,7 @@ export default function MemberSidebar({
       )}
 
       <aside
-        className={`fixed left-0 top-0 h-[100dvh] bg-gradient-to-b from-primary to-primary/90 text-white transform transition-all duration-500 ease-in-out z-40 lg:relative lg:translate-x-0 lg:z-0 flex flex-col ${
+        className={`fixed left-0 top-0 h-[100dvh] pt-[var(--sat)] pb-[var(--sab)] bg-gradient-to-b from-primary to-primary/90 text-white transform transition-all duration-500 ease-in-out z-40 lg:relative lg:translate-x-0 lg:z-0 flex flex-col ${
           hideMobileToggle ? 'translate-x-0' : (sidebarIsOpen ? 'translate-x-0' : '-translate-x-full')
         } ${isCollapsed ? 'lg:w-16' : 'lg:w-64'} w-64`}
       >

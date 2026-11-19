@@ -27,8 +27,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider>
       <AppSidebar />
-      <main className="flex flex-col w-full min-h-screen transition-all duration-300">
-        <header className="h-14 flex items-center border-b bg-background px-3 sm:px-4 gap-2 sm:gap-4 sticky top-0 z-10 transition-all duration-300 overflow-visible">
+      <main className="flex flex-col w-full min-h-app transition-all duration-300">
+        <header className="min-h-12 sm:min-h-14 py-1 flex items-center border-b bg-background px-3 sm:px-4 gap-2 sm:gap-4 sticky top-[var(--sat)] z-10 transition-all duration-300 overflow-visible">
           <SidebarTrigger className="transition-transform duration-200 hover:scale-110" />
           <h2 className="text-xs sm:text-sm font-medium text-muted-foreground flex-1 truncate">
             Minet SACCO Management System

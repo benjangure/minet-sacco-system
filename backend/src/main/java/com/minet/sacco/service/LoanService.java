@@ -90,6 +90,11 @@ public class LoanService {
     @Autowired
     private LoanGuarantorUpdateService loanGuarantorUpdateService;
 
+    // @Lazy: the overpayment service reaches back into accounts and deposits, so resolve it on first use
+    @Autowired
+    @org.springframework.context.annotation.Lazy
+    private LoanOverpaymentService loanOverpaymentService;
+
     public Member getMemberById(Long memberId) {
         return memberRepository.findById(memberId)
                 .orElseThrow(() -> new RuntimeException("Member not found"));
@@ -632,8 +637,20 @@ public class LoanService {
         BigDecimal outstandingBefore = getOutstandingBalance(loan.getId())
                 .setScale(2, java.math.RoundingMode.HALF_UP);
         BigDecimal requestAmountRounded = requestAmount.setScale(2, java.math.RoundingMode.HALF_UP);
+        BigDecimal excess = BigDecimal.ZERO;
         if (requestAmountRounded.compareTo(outstandingBefore) > 0) {
-            throw new RuntimeException("Repayment amount cannot exceed outstanding balance of KES " + outstandingBefore);
+            if (!Boolean.TRUE.equals(request.getAllowOverpayment())) {
+                throw new RuntimeException("Repayment amount cannot exceed outstanding balance of KES " + outstandingBefore
+                        + ". To record the extra as an overpayment held for the member, confirm the overpayment option.");
+            }
+            // Repay the loan in full; the rest is the sacco's debt to the member (refund, or savings on request)
+            excess = requestAmountRounded.subtract(outstandingBefore);
+            requestAmount = outstandingBefore;
+            principalAmount = principalAmount.subtract(excess);
+            if (principalAmount.compareTo(BigDecimal.ZERO) < 0) {
+                throw new RuntimeException("The principal part (KES " + principalAmount.add(excess)
+                        + ") is smaller than the extra KES " + excess + ". Put the extra into the principal, or lower the interest part.");
+            }
         }
 
         // Create repayment record
@@ -643,8 +660,16 @@ public class LoanService {
         repayment.setPrincipalAmount(principalAmount);
         repayment.setInterestAmount(interestAmount);
         repayment.setRecordedBy(createdBy);
-        repayment.setPaymentDate(LocalDateTime.now());
-        
+        final LocalDateTime paidAt;
+        if (request.getPaymentDate() == null || request.getPaymentDate().equals(java.time.LocalDate.now())) {
+            paidAt = LocalDateTime.now();
+        } else if (request.getPaymentDate().isAfter(java.time.LocalDate.now())) {
+            throw new RuntimeException("The repayment date cannot be in the future.");
+        } else {
+            paidAt = request.getPaymentDate().atTime(12, 0);
+        }
+        repayment.setPaymentDate(paidAt);
+
         // Set payment method from request if provided
         if (request.getPaymentMethod() != null && !request.getPaymentMethod().trim().isEmpty()) {
             String normalizedMethod = request.getPaymentMethod().trim().toUpperCase().replace(" ", "_");
@@ -688,7 +713,7 @@ public class LoanService {
                     transaction.setAmount(finalRequestAmount);
                     transaction.setDescription("Loan repayment - Loan #" + loan.getLoanNumber() +
                             " - Method: " + finalRepayment.getPaymentMethod());
-                    transaction.setTransactionDate(LocalDateTime.now());
+                    transaction.setTransactionDate(paidAt);
                     transaction.setCreatedBy(createdBy);
                     transactionRepository.save(transaction);
 
@@ -699,7 +724,7 @@ public class LoanService {
                         interestTransaction.setTransactionType(Transaction.TransactionType.INTEREST);
                         interestTransaction.setAmount(finalInterestAmount);
                         interestTransaction.setDescription("Interest income - Loan #" + loan.getLoanNumber());
-                        interestTransaction.setTransactionDate(LocalDateTime.now());
+                        interestTransaction.setTransactionDate(paidAt);
                         interestTransaction.setCreatedBy(createdBy);
                         transactionRepository.save(interestTransaction);
                     }
@@ -719,7 +744,7 @@ public class LoanService {
 
         // Track pledge reduction for guarantors (proportional to repayment)
         // This also unfreezes proportional savings for self-guarantors
-        guarantorTrackingService.trackPledgeReduction(loan, request.getAmount());
+        guarantorTrackingService.trackPledgeReduction(loan, requestAmount);
 
         // Check if loan is fully repaid
         if (newOutstandingBalance.compareTo(BigDecimal.ZERO) <= 0) {
@@ -729,6 +754,16 @@ public class LoanService {
             guarantorTrackingService.releaseAllPledges(loan);
         } else {
             loanRepository.save(loan);
+        }
+
+        // Money beyond what was owed is held for the member, in the same transaction as the repayment
+        if (excess.signum() > 0) {
+            com.minet.sacco.entity.LoanOverpayment held = loanOverpaymentService.hold(
+                    loan.getMember(), loan, excess, paidAt.toLocalDate(),
+                    "REPAYMENT",
+                    "Paid KES " + requestAmountRounded + " on a balance of KES " + outstandingBefore, createdBy, false);
+            repayment.setOverpaymentHeld(excess);
+            repayment.setOverpaymentId(held.getId());
         }
 
         return repayment;

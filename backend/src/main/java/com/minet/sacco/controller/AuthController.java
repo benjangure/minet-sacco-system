@@ -249,18 +249,21 @@ public class AuthController {
                     }
                     hrAuthenticated = true;
                 } else if (hrAuthService.isLocalFallbackAllowed() && hrAuthService.isDebug()) {
-                    hrDebugSuffix = " [HR debug: " + hr.getDiagnostic() + "]";
+                    // Diagnostics belong in the server log only - never in the message a member sees
+                    System.out.println("HR sign-in diagnostic: " + hr.getDiagnostic());
                 } else if (!hrAuthService.isLocalFallbackAllowed()) {
                     if (user != null) {
                         accountLockoutService.recordLoginAttempt(user, authRequest.getUsername(), false, ipAddress, userAgent,
                                 hr.getOutcome() == com.minet.sacco.service.HrAuthService.Outcome.UNAVAILABLE
                                         ? "HR service unavailable" : "Invalid HR credentials");
                     }
-                    String debugSuffix = hrAuthService.isDebug() ? " [HR debug: " + hr.getDiagnostic() + "]" : "";
-                    if (hr.getOutcome() == com.minet.sacco.service.HrAuthService.Outcome.UNAVAILABLE) {
-                        throw new Exception("The sign-in service is temporarily unavailable. Please try again shortly." + debugSuffix);
+                    if (hrAuthService.isDebug()) {
+                        System.out.println("HR sign-in diagnostic: " + hr.getDiagnostic());
                     }
-                    throw new Exception("Invalid username or password" + debugSuffix);
+                    if (hr.getOutcome() == com.minet.sacco.service.HrAuthService.Outcome.UNAVAILABLE) {
+                        throw new Exception("The sign-in service is temporarily unavailable. Please try again shortly.");
+                    }
+                    throw new Exception("Invalid username or password");
                 }
             }
 

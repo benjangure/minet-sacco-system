@@ -76,13 +76,9 @@ public class BulkValidationService {
             errors.add("Row " + rowNumber + ": Member has exited the SACCO and cannot perform transactions");
         }
         
-        // Validate amounts are non-negative
-        if (item.getSavingsAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": Savings amount cannot be negative");
-        }
-        if (item.getSharesAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": Shares amount cannot be negative");
-        }
+        // A NEGATIVE contribution (savings, shares or any fund) is a deduction from the member's savings: if the member
+        // has less than that, the savings balance simply goes below zero and later deposits pay it down.
+        // Loan repayments can never be negative.
         if (item.getLoanRepaymentAmount().compareTo(BigDecimal.ZERO) < 0) {
             errors.add("Row " + rowNumber + ": Loan repayment amount cannot be negative");
         }
@@ -91,21 +87,6 @@ public class BulkValidationService {
         }
         if (item.getLoanRepaymentInterestAmount().compareTo(BigDecimal.ZERO) < 0) {
             errors.add("Row " + rowNumber + ": Loan repayment interest amount cannot be negative");
-        }
-        if (item.getBenevolentFundAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": Benevolent fund amount cannot be negative");
-        }
-        if (item.getDevelopmentFundAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": Development fund amount cannot be negative");
-        }
-        if (item.getSchoolFeesAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": School fees amount cannot be negative");
-        }
-        if (item.getHolidayFundAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": Holiday fund amount cannot be negative");
-        }
-        if (item.getEmergencyFundAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": Emergency fund amount cannot be negative");
         }
         
         // Validate at least one amount is provided
@@ -117,7 +98,7 @@ public class BulkValidationService {
             item.getSchoolFeesAmount().compareTo(BigDecimal.ZERO) == 0 &&
             item.getHolidayFundAmount().compareTo(BigDecimal.ZERO) == 0 &&
             item.getEmergencyFundAmount().compareTo(BigDecimal.ZERO) == 0) {
-            errors.add("Row " + rowNumber + ": At least one amount must be greater than zero");
+            errors.add("Row " + rowNumber + ": At least one amount must be filled in (not zero)");
         }
         
         if (item.getLoanRepaymentAmount().compareTo(BigDecimal.ZERO) > 0 ||
@@ -175,17 +156,10 @@ public class BulkValidationService {
                         return errors; // Block entire row
                     }
                     
-                    // Validate repayment amount doesn't exceed outstanding balance (if amount is specified)
-                    if (item.getLoanRepaymentAmount().compareTo(BigDecimal.ZERO) > 0) {
-                        BigDecimal repaymentRounded = item.getLoanRepaymentAmount().setScale(2, java.math.RoundingMode.HALF_UP);
-                        BigDecimal outstandingRounded = loan.getOutstandingBalance().setScale(2, java.math.RoundingMode.HALF_UP);
-                        if (repaymentRounded.compareTo(outstandingRounded) > 0) {
-                            errors.add("Row " + rowNumber + " (" + item.getMemberNumber() + "): Repayment amount (KES " + repaymentRounded + 
-                                     ") exceeds outstanding balance (KES " + outstandingRounded + ")");
-                            return errors; // Block entire row
-                        }
-                    }
-                    
+                    // A repayment larger than the outstanding balance (or one for an already repaid loan) is NOT rejected:
+                    // the loan is repaid in full and the extra is held for the member as an overpayment
+                    // (refunded by default, or moved to savings on request). See Loan Overpayments.
+
                     item.setLoan(loan);
                 }
             }
@@ -266,8 +240,14 @@ public class BulkValidationService {
         // ========== MANDATORY FIELDS ==========
         
         // Validate full name (REQUIRED)
+        boolean existingMember = item.getEmployeeId() != null && !item.getEmployeeId().trim().isEmpty()
+                && memberRepository.findByEmployeeId(item.getEmployeeId().trim()).isPresent();
         if (item.getFullName() == null || item.getFullName().trim().isEmpty()) {
-            errors.add("Row " + rowNumber + ": Full name is required");
+            // A name is only needed to create a NEW member; an existing member is matched by Employee ID
+            if (!existingMember) {
+                errors.add("Row " + rowNumber + ": Full name is required (Employee ID '" + item.getEmployeeId()
+                        + "' is not an existing member, so a new member cannot be created without a name)");
+            }
         } else if (item.getFullName().length() > 150) {
             errors.add("Row " + rowNumber + ": Full name must be max 150 characters (current: " + item.getFullName().length() + ")");
         }
@@ -372,10 +352,8 @@ public class BulkValidationService {
             }
         }
 
-        // Validate opening savings balance (optional, must be >= 0 if provided)
-        if (item.getOpeningSavingsBalance() != null && item.getOpeningSavingsBalance().compareTo(java.math.BigDecimal.ZERO) < 0) {
-            errors.add("Row " + rowNumber + ": Opening savings balance cannot be negative");
-        }
+        // Opening savings balance: a NEGATIVE one is allowed - the member's savings starts below zero and the
+        // negative is recorded as their opening balance; deposits then pay it down.
 
         // Validate opening shares balance (optional, must be >= 0 if provided)
         if (item.getOpeningSharesBalance() != null && item.getOpeningSharesBalance().compareTo(java.math.BigDecimal.ZERO) < 0) {
@@ -499,9 +477,10 @@ public class BulkValidationService {
             guarantorNumbers.add(item.getGuarantor2());
         }
         
-        if (guarantorNumbers.isEmpty()) {
-            errors.add("Row " + rowNumber + ": At least one guarantor is required");
-        } else {
+        // Guarantors are OPTIONAL on upload (finance: they can be added later from Loans -> Edit).
+        // A loan without one is accepted and approved, but cannot be disbursed until a guarantor is attached.
+        // Any guarantor that IS supplied is still checked.
+        if (!guarantorNumbers.isEmpty()) {
             for (String guarantorNumber : guarantorNumbers) {
                 Optional<Member> guarantorOpt = memberRepository.findByMemberNumber(guarantorNumber);
                 if (guarantorOpt.isEmpty()) {

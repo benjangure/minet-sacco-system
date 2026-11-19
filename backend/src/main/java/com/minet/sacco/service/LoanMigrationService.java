@@ -59,6 +59,12 @@ public class LoanMigrationService {
     @Autowired
     private LoanMigrationSnapshotRepository loanMigrationSnapshotRepository;
 
+    @Autowired
+    private LoanOverpaymentService loanOverpaymentService;
+
+    @Autowired
+    private com.minet.sacco.repository.LoanOverpaymentRepository loanOverpaymentRepository;
+
     private static final List<String> VALID_STATUSES = List.of("DISBURSED", "REPAID", "DEFAULTED");
     private static final List<String> VALID_GUARANTORSHIP_TYPES = List.of("NORMAL", "SELF", "PARTIAL");
 
@@ -131,7 +137,8 @@ public class LoanMigrationService {
                 item.setStatus("SUCCESS");
                 item.setProcessedAt(LocalDateTime.now());
                 successCount++;
-                if (item.getPrincipalAmount() != null) {
+                // money owed to members is not part of the loan book
+                if (item.getPrincipalAmount() != null && !"OVERPAY".equals(item.getMigrationMode())) {
                     totalPrincipal = totalPrincipal.add(item.getPrincipalAmount());
                 }
             } catch (Exception e) {
@@ -169,9 +176,67 @@ public class LoanMigrationService {
      * - CREATE mode: Loan Number is blank/null → creates new loan
      * - UPDATE mode: Loan Number is provided → updates existing loan
      */
+    // ---------------------------------------------------------------- negative balances = money owed to the member
+
+    /**
+     * A row with no loan number and a NEGATIVE amount is not a loan: the member has paid more than the loan owed.
+     * It is imported as a held overpayment (Loan overpayments payable), not refused.
+     */
+    private static boolean isOverpaymentRow(LoanMigrationItem item) {
+        boolean noLoanNumber = item.getLoanNumber() == null || item.getLoanNumber().trim().isEmpty();
+        return noLoanNumber && item.getPrincipalAmount() != null && item.getPrincipalAmount().signum() < 0
+                && (item.getOutstandingBalance() == null || item.getOutstandingBalance().signum() <= 0);
+    }
+
+    private static BigDecimal overpaymentAmount(LoanMigrationItem item) {
+        BigDecimal v = item.getOutstandingBalance() != null && item.getOutstandingBalance().signum() < 0
+                ? item.getOutstandingBalance() : item.getPrincipalAmount();
+        return v.abs().setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    private void validateOverpaymentRow(LoanMigrationItem item, List<String> errors) {
+        int row = item.getRowNumber();
+        Optional<Member> member = Optional.empty();
+        if (item.getEmployeeId() == null || item.getEmployeeId().isBlank()) {
+            errors.add("Row " + row + ": Employee ID is required");
+        } else {
+            member = memberRepository.findByMemberNumber(item.getEmployeeId());
+            if (member.isEmpty()) errors.add("Row " + row + ": Member with Employee ID '" + item.getEmployeeId() + "' not found. Register the member first.");
+        }
+        if (item.getOutstandingBalance() != null && item.getOutstandingBalance().signum() < 0
+                && item.getPrincipalAmount().compareTo(item.getOutstandingBalance()) != 0) {
+            errors.add("Row " + row + ": For a negative balance the principal and the outstanding balance must be the same amount (or leave the outstanding balance blank)");
+        }
+        if (item.getDisbursementDate() != null && item.getDisbursementDate().isAfter(java.time.LocalDate.now())) {
+            errors.add("Row " + row + ": The date cannot be in the future");
+        }
+        if (member.isPresent() && errors.isEmpty()) {
+            java.time.LocalDate day = item.getDisbursementDate() != null ? item.getDisbursementDate() : java.time.LocalDate.now();
+            if (loanOverpaymentRepository.existsByMemberIdAndSourceAndAmountAndReceivedDate(member.get().getId(), "MIGRATION", overpaymentAmount(item), day)) {
+                errors.add("Row " + row + ": This overpayment (KES " + overpaymentAmount(item) + " on " + day + ") was already imported for member " + item.getEmployeeId());
+            }
+        }
+    }
+
+    private void processOverpaymentRow(LoanMigrationItem item, User processor) {
+        Member member = memberRepository.findByMemberNumber(item.getEmployeeId())
+                .orElseThrow(() -> new RuntimeException("Member not found: " + item.getEmployeeId()));
+        BigDecimal amount = overpaymentAmount(item);
+        java.time.LocalDate day = item.getDisbursementDate() != null ? item.getDisbursementDate() : java.time.LocalDate.now();
+        String note = "Opening balance: negative " + (item.getLoanProductName() != null && !item.getLoanProductName().isBlank() ? item.getLoanProductName() : "loan")
+                + " balance of KES " + amount.toPlainString() + " migrated as money owed to the member";
+        LoanOverpayment held = loanOverpaymentService.holdWithRule(member, null, amount, day, "MIGRATION", note, processor, "OPENING_OVERPAYMENT");
+        item.setOverpaymentId(held.getId());
+    }
+
     private List<String> validateItem(LoanMigrationItem item) {
         List<String> errors = new ArrayList<>();
         int row = item.getRowNumber();
+
+        if (isOverpaymentRow(item)) {
+            validateOverpaymentRow(item, errors);
+            return errors;
+        }
 
         // Detect mode based on Loan Number presence
         boolean isUpdateMode = item.getLoanNumber() != null && !item.getLoanNumber().trim().isEmpty();
@@ -557,6 +622,11 @@ public class LoanMigrationService {
      */
     @Transactional
     private void processItem(LoanMigrationItem item, User processor) {
+        if (isOverpaymentRow(item)) {
+            item.setMigrationMode("OVERPAY");
+            processOverpaymentRow(item, processor);
+            return;
+        }
         boolean isUpdateMode = item.getLoanNumber() != null && !item.getLoanNumber().trim().isEmpty();
 
         if (isUpdateMode) {

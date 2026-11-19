@@ -57,6 +57,11 @@ public class LoanDisbursementService {
         
         loan = freshLoan;
 
+        // Guarantors may be left out when a loan is uploaded and added later - but never disbursed without one.
+        if (guarantorRepository.findByLoanId(loan.getId()).isEmpty()) {
+            throw new RuntimeException("This loan has no guarantor yet. Add a guarantor (Loans > open the loan > Edit > Guarantors) before disbursing it.");
+        }
+
         // Generate and assign loan number (only if not already assigned)
         if (loan.getLoanNumber() == null || loan.getLoanNumber().isEmpty()) {
             String loanNumber = loanNumberGenerationService.generateLoanNumber(loan);

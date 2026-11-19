@@ -122,6 +122,13 @@ public class BulkTransactionItem {
     @Column(name = "processed_at")
     private LocalDateTime processedAt;
 
+    /** Optional "Date" column of the upload sheet: the day this row's money really moved. */
+    @Column(name = "transaction_date")
+    private java.time.LocalDate transactionDate;
+
+    public java.time.LocalDate getTransactionDate() { return transactionDate; }
+    public void setTransactionDate(java.time.LocalDate transactionDate) { this.transactionDate = transactionDate; }
+
     // Getters and Setters
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -161,6 +168,14 @@ public class BulkTransactionItem {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    /** JSON written when the row is processed: loan / guarantor state before and after, for an exact reversal. */
+    @Column(name = "reversal_snapshot", columnDefinition = "TEXT")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String reversalSnapshot;
+
+    public String getReversalSnapshot() { return reversalSnapshot; }
+    public void setReversalSnapshot(String reversalSnapshot) { this.reversalSnapshot = reversalSnapshot; }
 
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }

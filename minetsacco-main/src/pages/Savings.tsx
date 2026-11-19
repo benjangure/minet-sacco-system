@@ -138,6 +138,7 @@ const SavingsContent = () => {
     amount: "",
     transactionType: "DEPOSIT" as "DEPOSIT" | "WITHDRAWAL",
     description: "",
+    transactionDate: "",
   });
 
   // ── Transfer Shares state ──────────────────────────────────────────────────
@@ -268,6 +269,7 @@ const SavingsContent = () => {
           accountType: selectedAccount.accountType,
           amount: parseFloat(form.amount),
           description: form.description || `${form.transactionType} transaction`,
+          ...(form.transactionDate ? { transactionDate: form.transactionDate } : {}),
         }),
       });
 
@@ -282,6 +284,7 @@ const SavingsContent = () => {
           amount: "",
           transactionType: "DEPOSIT",
           description: "",
+          transactionDate: "",
         });
         fetchData();
       } else {
@@ -665,6 +668,16 @@ const SavingsContent = () => {
                     placeholder="Optional transaction note"
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label>Date of transaction</Label>
+                  <Input
+                    type="date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={form.transactionDate}
+                    onChange={e => setForm({...form, transactionDate: e.target.value})}
+                  />
+                  <p className="text-xs text-muted-foreground">Leave blank for today. Choose an earlier date to record it as of the day it really happened.</p>
+                </div>
                 <Button type="submit" className="w-full">
                   Process {form.transactionType === "DEPOSIT" ? "Deposit" : "Withdrawal"}
                 </Button>
@@ -763,7 +776,9 @@ const SavingsContent = () => {
                       {accountGroup.member?.fullName || `${accountGroup.member?.firstName} ${accountGroup.member?.lastName}`}
                     </TableCell>
                     <TableCell className="font-semibold">
-                      {accountGroup.savingsBalance > 0 ? (
+                      {accountGroup.savingsBalance < 0 ? (
+                        <span className="text-red-600">{formatCurrency(accountGroup.savingsBalance)}</span>
+                      ) : accountGroup.savingsBalance > 0 ? (
                         <span className="text-green-600">{formatCurrency(accountGroup.savingsBalance)}</span>
                       ) : (
                         <span className="text-muted-foreground">—</span>

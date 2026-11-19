@@ -53,7 +53,7 @@ export default function ProtectedRoute({ children, requiredRole }: ProtectedRout
   // Show spinner only while AuthContext is still restoring the session on first load
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="flex min-h-app items-center justify-center">
         <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
       </div>
     );
@@ -83,7 +83,7 @@ export default function ProtectedRoute({ children, requiredRole }: ProtectedRout
   }
   if (!isRouteAllowed(location.pathname, sessionRole)) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-6">
+      <div className="flex min-h-app items-center justify-center p-6">
         <div className="max-w-md text-center space-y-4">
           <ShieldAlert className="h-12 w-12 mx-auto text-amber-500" />
           <h1 className="text-xl font-semibold">Access restricted</h1>

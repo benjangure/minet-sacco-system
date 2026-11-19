@@ -30,13 +30,35 @@ public class ExcelParserService {
         try (Workbook workbook = new XSSFWorkbook(file.getInputStream())) {
             Sheet sheet = workbook.getSheetAt(0);
             
+            // Optional "Date" column: found by its header name so it can sit anywhere in the sheet
+            int dateCol = -1;
+            Row headerRow = sheet.getRow(0);
+            if (headerRow != null) {
+                for (Cell h : headerRow) {
+                    String name = getCellValueAsString(h);
+                    if (name != null && (name.trim().equalsIgnoreCase("Date")
+                            || name.trim().equalsIgnoreCase("Transaction Date")
+                            || name.trim().equalsIgnoreCase("Payment Date"))) {
+                        dateCol = h.getColumnIndex();
+                        break;
+                    }
+                }
+            }
+
             // Skip header row
             int rowNumber = 1;
             for (Row row : sheet) {
                 if (row.getRowNum() == 0) continue; // Skip header
-                
+
                 BulkTransactionItem item = new BulkTransactionItem();
                 item.setRowNumber(rowNumber++);
+                if (dateCol >= 0) {
+                    java.time.LocalDate rowDate = parseDateCell(row.getCell(dateCol));
+                    if (rowDate != null && rowDate.isAfter(java.time.LocalDate.now())) {
+                        throw new RuntimeException("Row " + (row.getRowNum() + 1) + ": the date " + rowDate + " is in the future.");
+                    }
+                    item.setTransactionDate(rowDate);
+                }
                 
                 int colIndex = 0;
                 
@@ -220,7 +242,11 @@ public class ExcelParserService {
                 // Opening shares balance (col 16, optional - defaults to 3000 if blank)
                 item.setOpeningSharesBalance(getCellValueAsBigDecimal(row.getCell(16)));
                 
-                if (item.getFullName() != null && !item.getFullName().trim().isEmpty()) {
+                // Keep a row that has a name (new member) OR an Employee ID (existing member whose
+                // details / opening balances are being loaded). Fully blank rows are skipped.
+                boolean hasName = item.getFullName() != null && !item.getFullName().trim().isEmpty();
+                boolean hasEmployeeId = item.getEmployeeId() != null && !item.getEmployeeId().trim().isEmpty();
+                if (hasName || hasEmployeeId) {
                     items.add(item);
                 }
             }

@@ -65,6 +65,13 @@ public class LoanMigrationItem {
     @Column(name = "purpose", length = 500)
     private String purpose;
 
+    /** Set when the row was a NEGATIVE loan balance: it became a held overpayment instead of a loan. */
+    @Column(name = "overpayment_id")
+    private Long overpaymentId;
+
+    public Long getOverpaymentId() { return overpaymentId; }
+    public void setOverpaymentId(Long overpaymentId) { this.overpaymentId = overpaymentId; }
+
     // Guarantors (up to 6) - stored as Employee IDs
     @Column(name = "guarantor1_employee_id")
     private String guarantor1EmployeeId;

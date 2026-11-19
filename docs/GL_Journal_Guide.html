@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Minet SACCO - General Ledger and Money Trail Guide</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1f2937; font-size: 10.5pt; line-height: 1.45; margin: 0; }
+  h1 { font-size: 26pt; margin: 0 0 4px; color: #0f3d2e; }
+  h2 { font-size: 15pt; color: #0f3d2e; border-bottom: 2px solid #0f3d2e; padding-bottom: 3px; margin: 22px 0 8px; page-break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 14px 0 4px; color: #14532d; page-break-after: avoid; }
+  p { margin: 5px 0; }
+  .cover { background: #0f3d2e; color: #fff; padding: 36px 30px; border-radius: 10px; margin-bottom: 18px; }
+  .cover h1 { color: #fff; }
+  .cover p { color: #d1fae5; font-size: 12pt; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; page-break-inside: avoid; font-size: 9.5pt; }
+  th { background: #0f3d2e; color: #fff; text-align: left; padding: 5px 7px; }
+  td { border: 1px solid #d1d5db; padding: 4px 7px; vertical-align: top; }
+  tr:nth-child(even) td { background: #f9fafb; }
+  td.r, th.r { text-align: right; }
+  .box { border-left: 4px solid #0f3d2e; background: #ecfdf5; padding: 8px 12px; margin: 8px 0; page-break-inside: avoid; }
+  .warn { border-left-color: #b45309; background: #fffbeb; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 8.5pt; font-weight: 600; }
+  .p-pend { background: #fef3c7; color: #92400e; } .p-ok { background: #dcfce7; color: #166534; }
+  .p-rej { background: #fee2e2; color: #991b1b; } .p-rev { background: #e5e7eb; color: #374151; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .card { border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 12px; page-break-inside: avoid; }
+  .mock { border: 1px solid #9ca3af; border-radius: 8px; padding: 10px; background: #fff; font-size: 9pt; page-break-inside: avoid; }
+  .mock .row { display: flex; gap: 6px; margin: 4px 0; }
+  .mock .f { border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 6px; background: #f8fafc; flex: 1; }
+  .mock .ok { background: #dcfce7; border: 1px solid #86efac; padding: 4px 8px; border-radius: 4px; margin-top: 6px; }
+  .mock .bad { background: #fee2e2; border: 1px solid #fca5a5; padding: 4px 8px; border-radius: 4px; margin-top: 6px; }
+  .pb { page-break-before: always; }
+  ul { margin: 4px 0 4px 18px; padding: 0; } li { margin: 2px 0; }
+  .small { font-size: 8.5pt; color: #6b7280; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>General Ledger and Money Trail</h1>
+  <p>Minet SACCO &mdash; how every shilling is recorded, approved and traced</p>
+  <p class="small" style="color:#a7f3d0">Guide for the Treasurer, Accountants, Auditors and Management</p>
+</div>
+
+<h2>1. What this gives the SACCO</h2>
+<p>Every movement of money in the system is now recorded as a <b>double entry</b>: one account is debited and another is credited, for the same amount, at the same moment. Nothing can be saved unless debits equal credits. Each entry shows who made it, who approved it, when, and why, and it can never be edited or deleted afterwards.</p>
+<div class="grid2">
+  <div class="card"><b>Always balanced</b><br>Total debits must equal total credits to the cent, or the entry is refused with a clear reason.</div>
+  <div class="card"><b>Two people</b><br>Manual entries wait as Pending until a different authorised person approves them.</div>
+  <div class="card"><b>Nothing disappears</b><br>Posted entries are permanent. A mistake is corrected with a reversing entry, and both stay on record.</div>
+  <div class="card"><b>Automatic for normal activity</b><br>Deposits, withdrawals, loan disbursements, repayments, interest and fees post themselves, so the ledger cannot miss a movement.</div>
+</div>
+
+<h2>2. How the data flows</h2>
+<svg viewBox="0 0 760 330" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial" font-size="12">
+  <defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#0f3d2e"/></marker></defs>
+  <rect x="10" y="20" width="170" height="70" rx="8" fill="#ecfdf5" stroke="#0f3d2e"/>
+  <text x="95" y="45" text-anchor="middle" font-weight="bold">Day-to-day activity</text>
+  <text x="95" y="63" text-anchor="middle">deposits, withdrawals,</text><text x="95" y="78" text-anchor="middle">loans, repayments, fees</text>
+  <rect x="10" y="200" width="170" height="70" rx="8" fill="#fffbeb" stroke="#b45309"/>
+  <text x="95" y="225" text-anchor="middle" font-weight="bold">Manual journal entry</text>
+  <text x="95" y="243" text-anchor="middle">created by Treasurer / Admin</text><text x="95" y="258" text-anchor="middle">(opening balances, accruals)</text>
+  <rect x="250" y="20" width="170" height="70" rx="8" fill="#fff" stroke="#0f3d2e"/>
+  <text x="335" y="45" text-anchor="middle" font-weight="bold">Posting rules</text>
+  <text x="335" y="63" text-anchor="middle">which account is debited</text><text x="335" y="78" text-anchor="middle">and which is credited</text>
+  <rect x="250" y="200" width="170" height="70" rx="8" fill="#fff" stroke="#b45309"/>
+  <text x="335" y="225" text-anchor="middle" font-weight="bold">Pending approval</text>
+  <text x="335" y="243" text-anchor="middle">different person approves</text><text x="335" y="258" text-anchor="middle">or rejects (with reason)</text>
+  <rect x="520" y="105" width="230" height="90" rx="8" fill="#0f3d2e"/>
+  <text x="635" y="135" text-anchor="middle" fill="#fff" font-weight="bold" font-size="14">THE JOURNAL</text>
+  <text x="635" y="155" text-anchor="middle" fill="#d1fae5">posted entries, debit = credit</text>
+  <text x="635" y="172" text-anchor="middle" fill="#d1fae5">full history, never edited</text>
+  <line x1="180" y1="55" x2="248" y2="55" stroke="#0f3d2e" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="420" y1="55" x2="520" y2="130" stroke="#0f3d2e" stroke-width="2" marker-end="url(#a)"/>
+  <text x="440" y="75" font-size="10" fill="#0f3d2e">posted at once (no waiting)</text>
+  <line x1="180" y1="235" x2="248" y2="235" stroke="#b45309" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="420" y1="235" x2="520" y2="172" stroke="#b45309" stroke-width="2" marker-end="url(#a)"/>
+  <text x="440" y="222" font-size="10" fill="#b45309">only once approved</text>
+  <text x="635" y="225" text-anchor="middle" font-size="11" fill="#374151">Reports: trial balance, balance sheet,</text>
+  <text x="635" y="240" text-anchor="middle" font-size="11" fill="#374151">income statement, account ledger,</text>
+  <text x="635" y="255" text-anchor="middle" font-size="11" fill="#374151">member ledger, Excel / CSV exports</text>
+  <line x1="635" y1="195" x2="635" y2="212" stroke="#0f3d2e" stroke-width="2" marker-end="url(#a)"/>
+  <text x="95" y="315" font-size="11" fill="#6b7280">Pending and rejected entries never touch a balance.</text>
+</svg>
+
+<h2>3. Who can do what</h2>
+<table>
+  <tr><th>Role</th><th>View</th><th>Create entries</th><th>Approve / reject</th><th>Change setup</th></tr>
+  <tr><td>Admin</td><td>Yes</td><td>Yes</td><td>Yes (if enabled)</td><td>Yes</td></tr>
+  <tr><td>Treasurer</td><td>Yes</td><td>Yes</td><td>Yes (if enabled)</td><td>No</td></tr>
+  <tr><td>Credit Committee</td><td>Yes</td><td>No</td><td>Only if the Admin enables it</td><td>No</td></tr>
+  <tr><td>Auditor</td><td>Yes (read only)</td><td>No</td><td>Only if the Admin enables it</td><td>No</td></tr>
+  <tr><td>All other staff</td><td colspan="4">No access to the journal</td></tr>
+</table>
+<div class="box"><b>Rule that never changes:</b> the person who created an entry can never approve it. The Admin chooses, in Setup, which roles may approve. Approvers receive a notification when an entry is waiting.</div>
+
+<h2 class="pb">4. Creating a manual journal entry</h2>
+<p>Used for opening balances, accruals, corrections and anything that is not already recorded automatically. Open <b>GL Journal (Debit / Credit) &rarr; New entry</b>.</p>
+<div class="mock">
+  <b>New journal entry</b>
+  <div class="row"><div class="f">Date: 03/11/2026</div><div class="f" style="flex:3">Description: Monthly contribution, member 1013</div><div class="f">Ref: RCPT-2291</div></div>
+  <div class="row"><div class="f" style="flex:3">Account: 1301 &mdash; NCBA Current account</div><div class="f">Debit (Dr)</div><div class="f">5,000.00</div><div class="f">Member no.</div></div>
+  <div class="row"><div class="f" style="flex:3">Account: 2001 &mdash; Member deposits</div><div class="f">Credit (Cr)</div><div class="f">5,000.00</div><div class="f">1013</div></div>
+  <div class="ok">Total debits KES 5,000.00 &nbsp; Total credits KES 5,000.00 &nbsp; &#10003; Balanced</div>
+  <div style="margin-top:6px"><span class="f" style="display:inline-block;background:#0f3d2e;color:#fff;padding:4px 10px">Submit for approval</span></div>
+</div>
+<ul>
+  <li><b>Pick Debit on one line and the other line becomes Credit automatically</b>, with the same amount until you change it.</li>
+  <li>Add more lines for split entries. &ldquo;Add line&rdquo; suggests the side and amount that would balance the entry.</li>
+  <li><b>Paste lines from Excel / CSV</b> loads many lines at once (for example the opening trial balance): account code, debit, credit, member no., narration.</li>
+  <li>The Submit button stays off until the entry balances, and a list shows exactly what is still wrong.</li>
+</ul>
+<h3>When an entry is refused</h3>
+<div class="mock">
+  <div class="bad"><b>Not saved</b><br>
+  &bull; The entry is not balanced: total debits are KES 10,000.00 but total credits are KES 9,500.00 (difference KES 500.00). Add KES 500.00 of credit or reduce the debits.<br>
+  &bull; Line 2: choose an account.<br>
+  &bull; The period up to 31 Dec 2025 is closed. Use a date after 31 Dec 2025.</div>
+</div>
+<p>The server checks every rule again at saving and at approval, so nothing unbalanced can get in even if the screen is bypassed.</p>
+
+<h2>5. Approval workflow</h2>
+<table>
+  <tr><th>Status</th><th>Meaning</th><th>Affects balances?</th></tr>
+  <tr><td><span class="pill p-pend">Pending</span></td><td>Saved and waiting for a different authorised person</td><td>No</td></tr>
+  <tr><td><span class="pill p-ok">Approved</span></td><td>Approved and posted. Permanent.</td><td>Yes</td></tr>
+  <tr><td><span class="pill p-rej">Rejected</span></td><td>Refused, with a written reason. Stays on record.</td><td>No</td></tr>
+  <tr><td><span class="pill p-rev">Reversed</span></td><td>Cancelled out by an approved reversing entry</td><td>Nets to zero</td></tr>
+</table>
+<ol>
+  <li><b>Creator</b> submits the entry. History records &ldquo;Created by [name]&rdquo; and the approvers are notified.</li>
+  <li><b>Approver</b> opens it from the Entries tab (a counter shows how many are waiting), reviews the lines, then <b>Approve &amp; post</b> or <b>Reject</b> (reason required).</li>
+  <li>The server re-checks the balance and the closed-period rule, then posts. The entry number (for example JE-2026-000123), approver and time are stored.</li>
+</ol>
+<div class="box warn"><b>Mistakes after posting:</b> open the entry, enter a reason and choose <b>Create reversal entry</b>. It swaps every debit and credit, and must itself be approved. The original is then marked Reversed. Both remain in the trail; nothing is erased.</div>
+
+<h2 class="pb">6. Automatic postings: the money trail</h2>
+<p>Every transaction the system records now creates its own approved journal entry in the same moment, linked to the member. The accountants control which accounts are used (Setup &rarr; Automatic posting rules).</p>
+<table>
+  <tr><th>What happens</th><th>Debit</th><th>Credit</th></tr>
+  <tr><td>Savings / deposit received</td><td>Bank (NCBA)</td><td>Member deposits</td></tr>
+  <tr><td>Share capital received</td><td>Bank</td><td>Share capital</td></tr>
+  <tr><td>Savings withdrawn</td><td>Member deposits</td><td>Bank</td></tr>
+  <tr><td>Share transfer between members</td><td>Share capital (giver) &rarr; transfer clearing</td><td>transfer clearing &rarr; Share capital (receiver)</td></tr>
+  <tr><td>Loan disbursed</td><td>Loan account of the product</td><td>Bank</td></tr>
+  <tr><td>Loan repayment received (total)</td><td>Bank</td><td>Loan account</td></tr>
+  <tr><td>Interest portion of a repayment</td><td>Loan account</td><td>Interest &ndash; loans (income)</td></tr>
+  <tr><td>Guarantor savings used on default</td><td>Member deposits</td><td>Loan account</td></tr>
+  <tr><td>Entrance fee</td><td>Bank</td><td>Entrance fee (income)</td></tr>
+  <tr><td>Bank charge</td><td>Bank charges (expense)</td><td>Bank</td></tr>
+</table>
+
+<h3>Worked example: one member, from deposit to loan repayment</h3>
+<table>
+  <tr><th>#</th><th>Event</th><th>Debit</th><th>Credit</th><th class="r">KES</th></tr>
+  <tr><td>1</td><td>Member 1013 deposits savings</td><td>NCBA Current account</td><td>Member deposits</td><td class="r">5,000.00</td></tr>
+  <tr><td>2</td><td>Loan LN-2026-00101 disbursed</td><td>Normal loan</td><td>NCBA Current account</td><td class="r">100,000.00</td></tr>
+  <tr><td>3a</td><td>Repayment received (total)</td><td>NCBA Current account</td><td>Normal loan</td><td class="r">10,000.00</td></tr>
+  <tr><td>3b</td><td>Interest part of that repayment</td><td>Normal loan</td><td>Interest &ndash; loans</td><td class="r">1,000.00</td></tr>
+</table>
+<p>Result: the Normal loan account shows 100,000 &minus; 10,000 + 1,000 = <b>91,000</b>, which is exactly what the member still owes (of the 10,000 repayment, 9,000 was principal and 1,000 was interest, now recorded as income). The ledger for the loan account lists these lines in date order with a running balance, and the <b>member ledger</b> for 1013 lists every line that touched that member.</p>
+<div class="box">Every line carries the member number, the entry number, the source (transaction number) and the user who recorded the original transaction. From any figure on a report you can drill back to the entry and the underlying transaction.</div>
+
+<h3>Safeguards on automatic posting</h3>
+<ul>
+  <li><b>Pending M-Pesa items</b> are not posted until completed; failed or cancelled ones never post.</li>
+  <li><b>Posted once only</b>, tied to the transaction number.</li>
+  <li><b>If a transaction is deleted</b> (a batch rollback or a deleted loan), the system posts a reversing entry automatically rather than erasing history.</li>
+  <li><b>A posting problem never blocks a member.</b> The transaction still succeeds, and the item appears under <b>Unposted</b> with the reason (for example a missing account). One click posts everything that is ready.</li>
+</ul>
+
+<h2 class="pb">7. Opening balances without double counting</h2>
+<p>There are two places a member's money can be recorded: on the <b>member's own record</b> (savings, shares, loan) and in the <b>ledger</b>. A manual journal entry changes the ledger only; it does not change what the member holds. Recording the same money both ways counts it twice. So:</p>
+<table>
+  <tr><th>Opening item</th><th>How to load it</th></tr>
+  <tr><td>Member savings, shares and loans</td><td>Through the member records (bulk upload, migration, Savings deposit, loan migration). Each posts to the ledger automatically, against <b>2900 Opening balance suspense</b> (not the bank), because no cash moved today.</td></tr>
+  <tr><td>Bank and money market balances, reserves, payables, income and expense lines from the accountants' trial balance</td><td>One manual journal entry (paste lines from Excel). Leave out the member-driven lines (Member deposits, Share capital, loan accounts). The balancing figure goes to <b>2900</b>.</td></tr>
+  <tr><td>Result</td><td>Account 2900 nets to <b>zero</b>. Until it does, the Reconcile tab shows it as Open.</td></tr>
+</table>
+<div class="box">A new member joining later pays 3,000 share capital: this posts automatically as Dr Bank, Cr Share capital. A loan repaid by deducting from savings posts as Dr Member deposits, Cr Loan account. Timed-out or failed M-Pesa items never post.</div>
+
+<h2>8. Reconcile: proof that the ledger agrees with the member records</h2>
+<p>The <b>Reconcile</b> tab compares the ledger with what the system itself holds, and lists the exact members that differ:</p>
+<ul>
+  <li><b>Member savings and funds:</b> ledger Member deposits vs the total of member savings balances.</li>
+  <li><b>Share capital:</b> ledger Share capital vs the total of member share balances.</li>
+  <li><b>Loan book:</b> ledger loan accounts vs the principal still owed in the system.</li>
+  <li><b>Opening balance suspense</b> is zero, and <b>no transaction is left unposted</b>.</li>
+</ul>
+<p>It catches anything that bypasses the normal flow: a journal entry that was never entered on the member, a balance changed directly in the database, or a Treasurer edit of a loan. A green &ldquo;everything agrees&rdquo; message is the evidence the books are complete. Run it daily at first.</p>
+<div class="box warn"><b>Treasurer edits to loans</b> (editing interest or the amount, adding or deleting a top-up) change the loan in the system but are <b>not</b> posted automatically, because the accountants must decide which account takes the difference. The Reconcile loan-book check shows the difference, and the accountant posts a journal entry for it.</div>
+
+<h2 class="pb">9. Reports and exports</h2>
+<table>
+  <tr><th>Report</th><th>What it shows</th><th>Export</th></tr>
+  <tr><td>Entries register</td><td>Every entry with both sides, status, creator, approver. Filter by status, date, account, member.</td><td>Excel, CSV</td></tr>
+  <tr><td>Trial balance</td><td>Debit and credit balance of every account as at a date, with a clear &ldquo;balanced&rdquo; or &ldquo;out of balance&rdquo; message</td><td>Excel, CSV</td></tr>
+  <tr><td>Balance sheet</td><td>Assets, liabilities, equity and the surplus not yet closed; confirms assets = liabilities + equity</td><td>Excel</td></tr>
+  <tr><td>Income statement</td><td>Revenue and expenses for a period, and the surplus or deficit</td><td>Excel</td></tr>
+  <tr><td>Account ledger</td><td>Opening balance, every posted line, running balance, closing balance</td><td>Excel</td></tr>
+  <tr><td>Member ledger</td><td>Everything posted against one member number</td><td>Excel</td></tr>
+</table>
+<p>Only approved (and reversed) entries appear in reports. Pending and rejected entries are excluded until, and unless, they are approved.</p>
+
+<h2>10. Setup (Admin)</h2>
+<ul>
+  <li><b>Chart of accounts:</b> the accountants' accounts (bank accounts, money market funds, loan types, reserves, income and expense lines) are loaded once with the supplied script.</li>
+  <li><b>Who can approve:</b> tick the roles allowed to approve or reject (the creator is always excluded).</li>
+  <li><b>Close the books:</b> set a date; no entry on or before it can be created or approved. Clear it to reopen.</li>
+  <li><b>Automatic posting rules:</b> change the debit and credit account for any kind of transaction, switch a rule off, and set the loan account for each loan product (Normal, Emergency 1, Emergency 2 &hellip;). Changes apply to new transactions only and never rewrite posted history.</li>
+</ul>
+
+<h2>11. Controls at a glance</h2>
+<table>
+  <tr><th>Risk</th><th>Control</th></tr>
+  <tr><td>Unbalanced books</td><td>Entry refused unless debits = credits; checked on screen, at saving and at approval</td></tr>
+  <tr><td>One person controls a posting</td><td>Creator can never approve; approver roles set by the Admin</td></tr>
+  <tr><td>History rewritten</td><td>No edit or delete; corrections only by approved reversal</td></tr>
+  <tr><td>Movement missed by the ledger</td><td>Automatic posting from every transaction; &ldquo;Unposted&rdquo; reconciliation list</td></tr>
+  <tr><td>Changes to closed periods</td><td>Close date refuses new and pending entries on or before it</td></tr>
+  <tr><td>Cannot trace a figure</td><td>Entry number, source transaction, member number, creator, approver and timestamps on every line; full step history</td></tr>
+  <tr><td>Wrong account chosen</td><td>Only active accounts can be used; sides come from the accountants' chart</td></tr>
+</table>
+
+<h2>12. Before going live</h2>
+<ol>
+  <li>Back up the database; deploy the new version (it creates the journal tables itself).</li>
+  <li>Load the accountants' chart of accounts (supplied script) and check the account list.</li>
+  <li>Confirm the automatic posting rules with the accountants (especially which bank or money market account receives member money).</li>
+  <li>Load member savings, shares and loans through the member records (they post against 2900 by themselves). Then post the rest of the accountants' trial balance as one manual entry (paste lines), with the balancing figure on 2900; have a second person approve it. Confirm the trial balance matches theirs and that 2900 is zero.</li>
+  <li>Open the <b>Reconcile</b> tab: every check should agree before the books are relied on.</li>
+  <li>Set who can approve, and the closed-period date for the finished year.</li>
+  <li>Check the <b>Unposted</b> tab is empty after the first day of activity.</li>
+</ol>
+<div class="box warn"><b>Points to agree with the accountants:</b> (a) all member cash is treated as going through one default bank account; money moved between bank and money market funds is entered as a manual journal; (b) the opening trial balance had a difference of KES 0.07 between debits and credits, and the impairment provision appeared on the credit side, both of which need their confirmation; (c) the existing balance sheet and income statement pages still use the older method, while the new Statements tab reads the journal.</div>
+
+</body>
+</html>

@@ -22,6 +22,18 @@ import java.util.*;
 @Service
 public class DataMigrationService {
 
+    /** Migrated balances are set directly (no transaction row), so record them in the ledger against the opening suspense account. */
+    private void postOpeningToLedger(String sourceType, Long sourceId, String ruleKey, Long memberId, java.math.BigDecimal amount, String text) {
+        JournalPostingService posting = JournalPostingService.get();
+        if (posting == null || sourceId == null || amount == null || amount.signum() <= 0) return;
+        try {
+            posting.postDirect(sourceType, String.valueOf(sourceId), ruleKey, memberId, amount, java.time.LocalDate.now(), text, null);
+        } catch (Exception e) {
+            System.err.println("Opening balance for " + sourceType + " " + sourceId + " not posted to the ledger: " + e.getMessage());
+        }
+    }
+
+
     @org.springframework.beans.factory.annotation.Autowired
     private MemberCredentialService memberCredentialService;
 
@@ -429,7 +441,8 @@ public class DataMigrationService {
                 return newAccount;
             });
             savingsAccount.setBalance(savingsBalance);
-            accountRepository.save(savingsAccount);
+            Account savedSavings = accountRepository.save(savingsAccount);
+            postOpeningToLedger("MIGRATION_SAVINGS", savedSavings.getId(), "OPENING_DEPOSIT", savedMember.getId(), savingsBalance, "Opening balance - migrated savings, member " + savedMember.getMemberNumber());
         }
 
         // Update shares account balance
@@ -446,7 +459,8 @@ public class DataMigrationService {
                 return newAccount;
             });
             sharesAccount.setBalance(sharesBalance);
-            accountRepository.save(sharesAccount);
+            Account savedShares = accountRepository.save(sharesAccount);
+            postOpeningToLedger("MIGRATION_SHARES", savedShares.getId(), "OPENING_SHARES", savedMember.getId(), sharesBalance, "Opening balance - migrated shares, member " + savedMember.getMemberNumber());
         }
 
         // Process loan if provided

@@ -74,6 +74,40 @@ public class AccountService {
         return accountRepository.save(account);
     }
 
+    /** A chosen day (not in the future) is used as the transaction date; blank means right now. */
+    private LocalDateTime effectiveDate(java.time.LocalDate chosen) {
+        if (chosen == null) return LocalDateTime.now();
+        if (chosen.isAfter(java.time.LocalDate.now())) {
+            throw new RuntimeException("The transaction date cannot be in the future.");
+        }
+        return chosen.equals(java.time.LocalDate.now()) ? LocalDateTime.now() : chosen.atTime(12, 0);
+    }
+
+    /**
+     * A negative contribution: takes the amount off the member's SAVINGS. Unlike a withdrawal it never refuses for a lack
+     * of money - if the member has less than the amount (or no savings at all) the balance goes below zero, and later
+     * deposits pay that down. Recorded as a withdrawal-type transaction so the ledger debits member deposits.
+     */
+    @Transactional
+    public Transaction deductFromSavings(Long memberId, BigDecimal amount, String description, java.time.LocalDate date, User createdBy) {
+        if (amount == null || amount.signum() <= 0) throw new RuntimeException("The amount to deduct must be greater than zero.");
+        Account account = accountRepository.findByMemberIdAndAccountType(memberId, Account.AccountType.SAVINGS)
+                .orElseGet(() -> createAccount(memberId, Account.AccountType.SAVINGS));
+
+        account.setBalance((account.getBalance() != null ? account.getBalance() : BigDecimal.ZERO).subtract(amount));
+        account.setUpdatedAt(LocalDateTime.now());
+        accountRepository.save(account);
+
+        Transaction transaction = new Transaction();
+        transaction.setAccount(account);
+        transaction.setTransactionType(Transaction.TransactionType.WITHDRAWAL);
+        transaction.setAmount(amount);
+        transaction.setDescription(description);
+        transaction.setCreatedBy(createdBy);
+        transaction.setTransactionDate(effectiveDate(date));
+        return transactionRepository.save(transaction);
+    }
+
     @Transactional
     public Transaction deposit(DepositRequest request, User createdBy) {
         Account.AccountType accountType = request.getAccountType() != null ?
@@ -99,7 +133,8 @@ public class AccountService {
         transaction.setAmount(request.getAmount());
         transaction.setDescription(request.getDescription());
         transaction.setCreatedBy(createdBy);
-        
+        transaction.setTransactionDate(effectiveDate(request.getTransactionDate()));
+
         Transaction savedTransaction = transactionRepository.save(transaction);
         
         // Real-time notification
@@ -160,6 +195,7 @@ public class AccountService {
         transaction.setAmount(request.getAmount());
         transaction.setDescription(request.getDescription());
         transaction.setCreatedBy(createdBy);
+        transaction.setTransactionDate(effectiveDate(request.getTransactionDate()));
 
         Transaction savedTransaction = transactionRepository.save(transaction);
         

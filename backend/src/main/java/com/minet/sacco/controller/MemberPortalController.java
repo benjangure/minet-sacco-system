@@ -790,7 +790,7 @@ public class MemberPortalController {
                 member.getId(), Account.AccountType.SAVINGS).orElse(null));
             transaction.setTransactionType(Transaction.TransactionType.LOAN_REPAYMENT);
             transaction.setAmount(repaymentDTO.getAmount());
-            transaction.setDescription("Loan repayment - " + repaymentDTO.getDescription());
+            transaction.setDescription("Loan repayment - Method: " + repaymentDTO.getPaymentMethod() + " - " + repaymentDTO.getDescription());
             transaction.setTransactionDate(java.time.LocalDateTime.now());
             transactionRepository.save(transaction);
             

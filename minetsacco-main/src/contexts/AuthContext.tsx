@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { getBackendUrl } from "@/config/api";
 import { initializePush } from "@/services/pushNotificationService";
 import { nativeFetch } from "@/utils/nativeHttp";
+import { isMemberPortalPath } from "@/config/portal";
+import { friendlyAuthError } from "@/utils/authErrors";
 
 type AppRole = "ADMIN" | "TREASURER" | "LOAN_OFFICER" | "CREDIT_COMMITTEE" | "AUDITOR" | "TELLER" | "CUSTOMER_SUPPORT" | "MEMBER";
 
@@ -71,7 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Try to restore a valid session.
     // In a Capacitor WebView, window.location.pathname is unreliable (not /member/*),
     // so we try BOTH keys and use whichever one has a valid, non-expired token.
-    const onMemberPortal = window.location.pathname.startsWith('/member');
+    const onMemberPortal = isMemberPortalPath();
     const candidateKeys = onMemberPortal ? ['member_session', 'session'] : ['session', 'member_session'];
 
     const isValidSession = (raw: string | null): boolean => {
@@ -134,15 +136,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.log('DEBUG: memberSignIn - response status:', response.status);
 
       if (!response.ok) {
-        const errorData = await response.json();
+        // The body may be JSON, a web page or empty - never show it raw
+        const errorData = await response.json().catch(() => ({} as any));
         console.error('DEBUG: memberSignIn - error response:', errorData);
-        // Improve error message for invalid credentials
-        let errorMessage = errorData.message || "Login failed";
-        if ((errorMessage.includes("Incorrect username or password") || 
-            errorMessage.includes("username or password")) && !errorMessage.includes("[HR debug")) {
-          errorMessage = "Invalid username or password";
-        }
-        throw new Error(errorMessage);
+        throw new Error(friendlyAuthError(errorData?.message || (response.status === 401 ? "Invalid username or password" : "")));
       }
 
       const data = await response.json();
@@ -212,7 +209,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: null, firstLogin: false };
     } catch (error) {
       console.error('DEBUG: memberSignIn - catch block error:', error);
-      return { error: error as Error };
+      // Network failures arrive here too: make sure only a clean sentence leaves this function
+      return { error: new Error(friendlyAuthError(error)) };
     }
   };
 
@@ -227,14 +225,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        // Improve error message for invalid credentials
-        let errorMessage = errorData.message || "Login failed";
-        if ((errorMessage.includes("Incorrect username or password") || 
-            errorMessage.includes("username or password")) && !errorMessage.includes("[HR debug")) {
-          errorMessage = "Invalid username or password";
-        }
-        throw new Error(errorMessage);
+        // The body may be JSON, a web page or empty - never show it raw
+        const errorData = await response.json().catch(() => ({} as any));
+        throw new Error(friendlyAuthError(errorData?.message || (response.status === 401 ? "Invalid username or password" : "")));
       }
 
       const data = await response.json();
@@ -270,7 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return { error: null };
     } catch (error) {
-      return { error: error as Error };
+      return { error: new Error(friendlyAuthError(error)) };
     }
   };
 
@@ -282,8 +275,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     // Determine which portal we're on - check URL before any state changes
     const currentPath = window.location.pathname;
-    const isMemberPortal = currentPath.startsWith('/member');
-    
+    const isMemberPortal = isMemberPortalPath(currentPath);
+
     console.log('LOGOUT DEBUG:', {
       currentPath,
       isMemberPortal,

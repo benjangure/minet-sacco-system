@@ -172,7 +172,7 @@ const MemberResetPassword = () => {
 
   if (validating) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/5 to-primary/10 p-4">
+      <div className="min-h-app flex items-center justify-center bg-gradient-to-br from-primary/5 to-primary/10 p-4">
         <Card className="w-full max-w-md">
           <CardContent className="pt-8">
             <div className="flex justify-center mb-4">
@@ -191,7 +191,7 @@ const MemberResetPassword = () => {
 
   if (success) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/5 to-primary/10 p-4">
+      <div className="min-h-app flex items-center justify-center bg-gradient-to-br from-primary/5 to-primary/10 p-4">
         <Card className="w-full max-w-md shadow-lg">
           <CardContent className="pt-8">
             <div className="text-center space-y-4">
@@ -221,7 +221,7 @@ const MemberResetPassword = () => {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/5 to-primary/10 p-4">
+    <div className="min-h-app flex items-center justify-center bg-gradient-to-br from-primary/5 to-primary/10 p-4">
       <Card className="w-full max-w-md shadow-lg">
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl font-bold">Create New Password</CardTitle>

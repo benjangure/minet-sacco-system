@@ -97,6 +97,12 @@ public class BulkProcessingService {
     @Autowired
     private BatchRollbackService batchRollbackService;
 
+    @Autowired
+    private BulkBatchReversalService batchReversalService;
+
+    @Autowired
+    private LoanOverpaymentService loanOverpaymentService;
+
     public BulkBatch parseAndValidate(MultipartFile file, String batchType, User uploader) throws IOException {
         validateFile(file);
         String batchNumber = generateBatchNumber(batchType);
@@ -125,6 +131,10 @@ public class BulkProcessingService {
 
     private BulkBatch parseMonthlyContributions(MultipartFile file, BulkBatch batch) throws IOException {
         List<BulkTransactionItem> items = excelParserService.parseMonthlyContributions(file);
+        if (items.isEmpty()) {
+            throw new RuntimeException("No usable rows were found in the file. Use the Monthly Contributions template "
+                    + "(Employee ID in the first column). To load opening balances for members, use Member Registration.");
+        }
         List<String> allErrors = bulkValidationService.validateBatch(items);
         
         BigDecimal totalAmount = BigDecimal.ZERO;
@@ -173,6 +183,10 @@ public class BulkProcessingService {
     @Transactional
     private BulkBatch parseMemberRegistration(MultipartFile file, BulkBatch batch) throws IOException {
         List<BulkMemberItem> items = excelParserService.parseMemberRegistration(file);
+        if (items.isEmpty()) {
+            throw new RuntimeException("No usable rows were found in the file. Each row needs a Full Name (new member) "
+                    + "or an Employee ID (existing member). Use the first sheet of the Member Registration template.");
+        }
         List<String> allErrors = bulkValidationService.validateMemberBatch(items);
 
         // Fail fast if there are validation errors — prevents silent transaction rollback
@@ -594,6 +608,27 @@ public class BulkProcessingService {
         bulkBatchRepository.save(batch);
     }
 
+    /**
+     * One contribution column of a bulk row. Positive = deposit into that account. Negative = a deduction from the
+     * member's SAVINGS (which may take the balance below zero). Zero / blank = nothing.
+     */
+    private Transaction applyContribution(Member member, String accountType, String label, BigDecimal amount,
+                                          BulkTransactionItem item, User by) {
+        if (amount == null || amount.signum() == 0) return null;
+        String batchNumber = item.getBatch().getBatchNumber();
+        if (amount.signum() > 0) {
+            DepositRequest depositRequest = new DepositRequest();
+            depositRequest.setMemberId(member.getId());
+            depositRequest.setAmount(amount);
+            depositRequest.setAccountType(accountType);
+            depositRequest.setDescription("Bulk contribution - " + batchNumber);
+            depositRequest.setTransactionDate(item.getTransactionDate());
+            return accountService.deposit(depositRequest, by);
+        }
+        return accountService.deductFromSavings(member.getId(), amount.abs(),
+                "Bulk contribution adjustment (negative " + label + ") - " + batchNumber, item.getTransactionDate(), by);
+    }
+
     private void processTransactionItem(BulkTransactionItem item) {
         // Look up member by Member Number (stored in memberNumber field from Excel parser)
         Member member = memberRepository.findByMemberNumber(item.getMemberNumber())
@@ -616,75 +651,14 @@ public class BulkProcessingService {
         member.setConsecutiveMonthsCounter(currentMonths + 1);
         memberRepository.save(member);
 
-        if (item.getSavingsAmount() != null && item.getSavingsAmount().compareTo(BigDecimal.ZERO) > 0) {
-            DepositRequest depositRequest = new DepositRequest();
-            depositRequest.setMemberId(member.getId());
-            depositRequest.setAmount(item.getSavingsAmount());
-            depositRequest.setAccountType("SAVINGS");
-            depositRequest.setDescription("Bulk contribution - " + item.getBatch().getBatchNumber());
-            Transaction transaction = accountService.deposit(depositRequest, systemUser);
-            item.setSavingsTransaction(transaction);
-        }
-
-        if (item.getSharesAmount() != null && item.getSharesAmount().compareTo(BigDecimal.ZERO) > 0) {
-            DepositRequest depositRequest = new DepositRequest();
-            depositRequest.setMemberId(member.getId());
-            depositRequest.setAmount(item.getSharesAmount());
-            depositRequest.setAccountType("SHARES");
-            depositRequest.setDescription("Bulk contribution - " + item.getBatch().getBatchNumber());
-            Transaction transaction = accountService.deposit(depositRequest, systemUser);
-            item.setSharesTransaction(transaction);
-        }
-
-        if (item.getBenevolentFundAmount() != null && item.getBenevolentFundAmount().compareTo(BigDecimal.ZERO) > 0) {
-            DepositRequest depositRequest = new DepositRequest();
-            depositRequest.setMemberId(member.getId());
-            depositRequest.setAmount(item.getBenevolentFundAmount());
-            depositRequest.setAccountType("BENEVOLENT_FUND");
-            depositRequest.setDescription("Bulk contribution - " + item.getBatch().getBatchNumber());
-            Transaction transaction = accountService.deposit(depositRequest, systemUser);
-            item.setBenevolentFundTransaction(transaction);
-        }
-
-        if (item.getDevelopmentFundAmount() != null && item.getDevelopmentFundAmount().compareTo(BigDecimal.ZERO) > 0) {
-            DepositRequest depositRequest = new DepositRequest();
-            depositRequest.setMemberId(member.getId());
-            depositRequest.setAmount(item.getDevelopmentFundAmount());
-            depositRequest.setAccountType("DEVELOPMENT_FUND");
-            depositRequest.setDescription("Bulk contribution - " + item.getBatch().getBatchNumber());
-            Transaction transaction = accountService.deposit(depositRequest, systemUser);
-            item.setDevelopmentFundTransaction(transaction);
-        }
-
-        if (item.getSchoolFeesAmount() != null && item.getSchoolFeesAmount().compareTo(BigDecimal.ZERO) > 0) {
-            DepositRequest depositRequest = new DepositRequest();
-            depositRequest.setMemberId(member.getId());
-            depositRequest.setAmount(item.getSchoolFeesAmount());
-            depositRequest.setAccountType("SCHOOL_FEES");
-            depositRequest.setDescription("Bulk contribution - " + item.getBatch().getBatchNumber());
-            Transaction transaction = accountService.deposit(depositRequest, systemUser);
-            item.setSchoolFeesTransaction(transaction);
-        }
-
-        if (item.getHolidayFundAmount() != null && item.getHolidayFundAmount().compareTo(BigDecimal.ZERO) > 0) {
-            DepositRequest depositRequest = new DepositRequest();
-            depositRequest.setMemberId(member.getId());
-            depositRequest.setAmount(item.getHolidayFundAmount());
-            depositRequest.setAccountType("HOLIDAY_FUND");
-            depositRequest.setDescription("Bulk contribution - " + item.getBatch().getBatchNumber());
-            Transaction transaction = accountService.deposit(depositRequest, systemUser);
-            item.setHolidayFundTransaction(transaction);
-        }
-
-        if (item.getEmergencyFundAmount() != null && item.getEmergencyFundAmount().compareTo(BigDecimal.ZERO) > 0) {
-            DepositRequest depositRequest = new DepositRequest();
-            depositRequest.setMemberId(member.getId());
-            depositRequest.setAmount(item.getEmergencyFundAmount());
-            depositRequest.setAccountType("EMERGENCY_FUND");
-            depositRequest.setDescription("Bulk contribution - " + item.getBatch().getBatchNumber());
-            Transaction transaction = accountService.deposit(depositRequest, systemUser);
-            item.setEmergencyFundTransaction(transaction);
-        }
+        // Each contribution column: a positive amount is a deposit; a NEGATIVE one is a deduction from the member's savings
+        item.setSavingsTransaction(applyContribution(member, "SAVINGS", "savings", item.getSavingsAmount(), item, systemUser));
+        item.setSharesTransaction(applyContribution(member, "SHARES", "shares", item.getSharesAmount(), item, systemUser));
+        item.setBenevolentFundTransaction(applyContribution(member, "BENEVOLENT_FUND", "benevolent fund", item.getBenevolentFundAmount(), item, systemUser));
+        item.setDevelopmentFundTransaction(applyContribution(member, "DEVELOPMENT_FUND", "development fund", item.getDevelopmentFundAmount(), item, systemUser));
+        item.setSchoolFeesTransaction(applyContribution(member, "SCHOOL_FEES", "school fees", item.getSchoolFeesAmount(), item, systemUser));
+        item.setHolidayFundTransaction(applyContribution(member, "HOLIDAY_FUND", "holiday fund", item.getHolidayFundAmount(), item, systemUser));
+        item.setEmergencyFundTransaction(applyContribution(member, "EMERGENCY_FUND", "emergency fund", item.getEmergencyFundAmount(), item, systemUser));
 
         if (item.getLoanRepaymentAmount() != null && item.getLoanRepaymentAmount().compareTo(BigDecimal.ZERO) > 0) {
             Loan loan = null;
@@ -718,24 +692,30 @@ public class BulkProcessingService {
                 throw new RuntimeException("Loan does not belong to this member");
             }
             
+            // A deduction that arrives AFTER the loan is already repaid is money the sacco holds for the member:
+            // it is recorded as an overpayment (refunded by default, or moved to savings on request), not rejected.
+            if (loan.getStatus() == Loan.Status.REPAID
+                    || (loan.getOutstandingBalance() != null && loan.getOutstandingBalance().compareTo(BigDecimal.ZERO) <= 0
+                        && loan.getStatus() == Loan.Status.DISBURSED)) {
+                BigDecimal whole = item.getLoanRepaymentAmount().setScale(2, java.math.RoundingMode.HALF_UP);
+                LoanOverpayment held = loanOverpaymentService.hold(member, loan, whole, item.getTransactionDate(), "BULK_UPLOAD",
+                        "Deduction received after the loan was already repaid (" + item.getBatch().getBatchNumber() + ")", systemUser, false);
+                Map<String, Object> onlyOverpayment = new LinkedHashMap<>();
+                onlyOverpayment.put("overpaymentId", held.getId());
+                item.setReversalSnapshot(toJson(onlyOverpayment));
+                item.setErrorMessage("Loan " + loan.getLoanNumber() + " was already repaid: KES " + whole + " is held as an overpayment for the member.");
+                return; // the repayment is the last step of a row
+            }
+
             // Validate loan is in disbursed status
             if (loan.getStatus() != Loan.Status.DISBURSED) {
                 throw new RuntimeException("Loan is not in disbursed status");
             }
-            
-            // Validate repayment amount doesn't exceed outstanding
-            // Round both to 2 decimal places to avoid floating point precision issues from Excel
-            BigDecimal outstanding = loanRepository.findById(loan.getId())
-                .map(l -> l.getOutstandingBalance())
-                .orElse(BigDecimal.ZERO);
-            
+
+            // More than the loan still owes is no longer an error: the loan is repaid in full and the extra is held
+            // for the member as an overpayment (see LoanService.makeRepayment).
             BigDecimal repaymentRounded = item.getLoanRepaymentAmount().setScale(2, java.math.RoundingMode.HALF_UP);
-            BigDecimal outstandingRounded = outstanding.setScale(2, java.math.RoundingMode.HALF_UP);
-            
-            if (repaymentRounded.compareTo(outstandingRounded) > 0) {
-                throw new RuntimeException("Repayment amount (KES " + repaymentRounded + ") cannot exceed outstanding balance of KES " + outstandingRounded);
-            }
-            
+
             // Use the rounded repayment amount to avoid precision issues downstream
             item.setLoanRepaymentAmount(repaymentRounded);
             
@@ -745,7 +725,9 @@ public class BulkProcessingService {
             repaymentRequest.setAmount(item.getLoanRepaymentAmount());
             repaymentRequest.setPrincipalAmount(item.getLoanRepaymentPrincipalAmount());
             repaymentRequest.setInterestAmount(item.getLoanRepaymentInterestAmount());
-            
+            repaymentRequest.setPaymentDate(item.getTransactionDate());
+            repaymentRequest.setAllowOverpayment(true);
+
             // Set payment method from bulk item (defaults to SALARY_DEDUCTION)
             repaymentRequest.setPaymentMethod(item.getLoanRepaymentPaymentMethod());
             
@@ -764,11 +746,41 @@ public class BulkProcessingService {
             // Get outstanding balance BEFORE repayment for accurate notification
             BigDecimal outstandingBefore = loan.getOutstandingBalance();
             
+            // Record the loan and its guarantees exactly as they are now, so the repayment can be undone to the cent
+            Map<String, Object> repaymentSnapshot = new LinkedHashMap<>();
+            repaymentSnapshot.put("loanId", loan.getId());
+            repaymentSnapshot.put("loanBefore", loanState(loan));
+            repaymentSnapshot.put("guaranteesBefore", guaranteeState(loan));
+            Long savingsAccountId = accountRepository
+                    .findByMemberIdAndAccountType(member.getId(), Account.AccountType.SAVINGS)
+                    .map(Account::getId).orElse(null);
+            long lastTxBefore = savingsAccountId == null ? 0L
+                    : transactionRepository.findTopByAccountIdOrderByIdDesc(savingsAccountId).map(Transaction::getId).orElse(0L);
+
             LoanRepayment repayment = loanService.makeRepayment(repaymentRequest, systemUser);
             item.setLoanRepayment(repayment);
-            
+
+            // The ledger rows the repayment created (repayment + interest) - removed again on reversal
+            List<Long> repaymentTxIds = new ArrayList<>();
+            if (savingsAccountId != null) {
+                for (Transaction t : transactionRepository.findByAccountIdAndIdGreaterThan(savingsAccountId, lastTxBefore)) {
+                    if (t.getTransactionType() == Transaction.TransactionType.LOAN_REPAYMENT
+                            || t.getTransactionType() == Transaction.TransactionType.INTEREST) {
+                        repaymentTxIds.add(t.getId());
+                    }
+                }
+            }
+            repaymentSnapshot.put("transactionIds", repaymentTxIds);
+
             // Refresh loan to get updated status and balance
             Loan updatedLoan = loanRepository.findById(loan.getId()).orElse(loan);
+            repaymentSnapshot.put("loanAfter", loanState(updatedLoan));
+            if (repayment.getOverpaymentId() != null) {
+                // the deduction was more than the loan owed: the extra is held for the member (undone with the upload)
+                repaymentSnapshot.put("overpaymentId", repayment.getOverpaymentId());
+                item.setErrorMessage("KES " + repayment.getOverpaymentHeld() + " more than the loan owed is held as an overpayment for the member.");
+            }
+            item.setReversalSnapshot(toJson(repaymentSnapshot));
             
             // Use the actual outstanding balance from the loan (already updated by makeRepayment)
             // Do NOT recalculate from original amount - that would throw away pre-migration history
@@ -834,13 +846,17 @@ public class BulkProcessingService {
         // Check if member already exists by employee ID (for update scenario)
         Member member = null;
         boolean isUpdate = false;
-        
+        // Everything this row creates or changes is written here so the whole upload can be reversed exactly.
+        Map<String, Object> reversal = new LinkedHashMap<>();
+
         if (item.getEmployeeId() != null && !item.getEmployeeId().isBlank()) {
             Optional<Member> existingMember = memberRepository.findByEmployeeId(item.getEmployeeId());
             if (existingMember.isPresent()) {
                 // Member exists - UPDATE scenario
                 member = existingMember.get();
                 isUpdate = true;
+                reversal.put("created", false);
+                reversal.put("previous", memberProfile(member));
             }
         }
         
@@ -923,8 +939,14 @@ public class BulkProcessingService {
             
             // Save updated member (DO NOT recreate accounts for update)
             member = memberRepository.save(member);
-            
+
+            // Opening balances for an EXISTING member (e.g. the closing balances of last year).
+            // Applied only to an account that is still at zero, so uploading the sheet twice can never
+            // count the money twice. They post to the ledger against "Opening balance suspense".
+            reversal.putAll(applyOpeningBalancesToExisting(member, item));
+
         } else {
+            reversal.put("created", true);
             // ===== CREATE SCENARIO =====
             // Create new member with provided values
             member = new Member();
@@ -1017,10 +1039,79 @@ public class BulkProcessingService {
             createDefaultAccountsWithOpeningBalances(member, openingSavings, openingShares, systemUser);
 
             // Create mobile app login credentials (ONLY for new members)
-            createMemberLoginCredentials(member);
+            reversal.putAll(createMemberLoginCredentials(member));
         }
 
         item.setMember(member);
+        item.setReversalSnapshot(toJson(reversal));
+    }
+
+    // ---------------------------------------------------------------- reversal bookkeeping
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** A row is only allowed to succeed if the details needed to reverse it were recorded. */
+    private String toJson(Object value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new RuntimeException("Could not record the details needed to reverse this row: " + e.getMessage());
+        }
+    }
+
+    private Map<String, Object> memberProfile(Member m) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("fullName", m.getFullName());
+        p.put("firstName", m.getFirstName());
+        p.put("email", m.getEmail());
+        p.put("phone", m.getPhone());
+        p.put("nationalId", m.getNationalId());
+        p.put("dateOfBirth", m.getDateOfBirth() != null ? m.getDateOfBirth().toString() : null);
+        p.put("department", m.getDepartment());
+        p.put("employer", m.getEmployer());
+        p.put("bankName", m.getBankName());
+        p.put("bankAccountNumber", m.getBankAccountNumber());
+        p.put("bankBranch", m.getBankBranch());
+        p.put("nextOfKinName", m.getNextOfKinName());
+        p.put("nextOfKinPhone", m.getNextOfKinPhone());
+        p.put("nextOfKinRelationship", m.getNextOfKinRelationship());
+        return p;
+    }
+
+    private Map<String, Object> loanState(Loan l) {
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("outstandingBalance", l.getOutstandingBalance() != null ? l.getOutstandingBalance().toPlainString() : null);
+        s.put("interestCollected", l.getInterestCollected() != null ? l.getInterestCollected().toPlainString() : null);
+        s.put("status", l.getStatus() != null ? l.getStatus().name() : null);
+        return s;
+    }
+
+    /** Guarantor pledges and frozen savings of a loan, so a repayment can be undone to the cent. */
+    private Map<String, Object> guaranteeState(Loan loan) {
+        List<Map<String, Object>> guarantors = new ArrayList<>();
+        List<Map<String, Object>> accounts = new ArrayList<>();
+        Set<Long> seenAccounts = new HashSet<>();
+        for (Guarantor g : guarantorRepository.findByLoanId(loan.getId())) {
+            Map<String, Object> gs = new LinkedHashMap<>();
+            gs.put("id", g.getId());
+            gs.put("pledgeAmount", g.getPledgeAmount() != null ? g.getPledgeAmount().toPlainString() : null);
+            gs.put("status", g.getStatus() != null ? g.getStatus().name() : null);
+            guarantors.add(gs);
+            if (g.getMember() != null) {
+                accountRepository.findByMemberIdAndAccountType(g.getMember().getId(), Account.AccountType.SAVINGS).ifPresent(a -> {
+                    if (seenAccounts.add(a.getId())) {
+                        Map<String, Object> as = new LinkedHashMap<>();
+                        as.put("id", a.getId());
+                        as.put("frozenSavings", a.getFrozenSavings() != null ? a.getFrozenSavings().toPlainString() : null);
+                        accounts.add(as);
+                    }
+                });
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("guarantors", guarantors);
+        out.put("accounts", accounts);
+        return out;
     }
 
     /**
@@ -1141,10 +1232,63 @@ public class BulkProcessingService {
         bulkLoanDataUpdateItemRepository.save(item);
     }
 
-    private void createMemberLoginCredentials(Member member) {
+    /** Returns what was applied ("savings" / "shares" entries) so the upload can be reversed exactly. */
+    private Map<String, Object> applyOpeningBalancesToExisting(Member member, BulkMemberItem item) {
+        User by = item.getBatch() != null ? item.getBatch().getUploadedBy() : null;
+        LocalDateTime when = item.getDateJoined() != null ? item.getDateJoined().atStartOfDay() : LocalDateTime.now();
+        Map<String, Object> applied = new LinkedHashMap<>();
+        Map<String, Object> savings = applyOpeningToAccount(member, Account.AccountType.SAVINGS, item.getOpeningSavingsBalance(),
+                "Migration Opening Balance", when, by);
+        Map<String, Object> shares = applyOpeningToAccount(member, Account.AccountType.SHARES, item.getOpeningSharesBalance(),
+                "Migration Opening Balance - Shares", when, by);
+        if (savings != null) applied.put("savings", savings);
+        if (shares != null) applied.put("shares", shares);
+        return applied;
+    }
+
+    private Map<String, Object> applyOpeningToAccount(Member member, Account.AccountType type, BigDecimal amount,
+                                       String description, LocalDateTime when, User by) {
+        if (amount == null || amount.signum() == 0) return null;
+        // a negative opening balance is only meaningful for savings (shares can never be negative)
+        if (amount.signum() < 0 && type == Account.AccountType.SHARES) return null;
+        Account account = accountRepository.findByMemberIdAndAccountType(member.getId(), type).orElse(null);
+        final boolean accountCreated = account == null;
+        if (account == null) {
+            account = new Account();
+            account.setMember(member);
+            account.setAccountType(type);
+            account.setBalance(BigDecimal.ZERO);
+            account.setCreatedAt(LocalDateTime.now());
+        }
+        if (account.getBalance() != null && account.getBalance().compareTo(BigDecimal.ZERO) != 0) {
+            return null; // already holds money: never add an opening balance on top
+        }
+        account.setBalance(amount);
+        account = accountRepository.save(account);
+
+        Transaction tx = new Transaction();
+        tx.setAccount(account);
+        tx.setTransactionType(amount.signum() > 0 ? Transaction.TransactionType.DEPOSIT : Transaction.TransactionType.WITHDRAWAL);
+        tx.setAmount(amount.abs());
+        tx.setDescription(description);
+        tx.setTransactionDate(when);
+        tx.setCreatedBy(by);
+        tx = transactionRepository.save(tx);
+
+        Map<String, Object> applied = new LinkedHashMap<>();
+        applied.put("accountId", account.getId());
+        applied.put("accountCreated", accountCreated);
+        applied.put("transactionId", tx.getId());
+        applied.put("amount", amount.toPlainString());
+        return applied;
+    }
+
+    /** Returns {"createdUserId": n} when a login was created, or {"linkedUserId": n} when an existing one was linked. */
+    private Map<String, Object> createMemberLoginCredentials(Member member) {
+        Map<String, Object> made = new LinkedHashMap<>();
         String username = member.getMemberNumber();
         if (username == null) {
-            return; // Skip if no identifier
+            return made; // Skip if no identifier
         }
         
         // Check if user already exists
@@ -1160,10 +1304,11 @@ public class BulkProcessingService {
                 user.setMemberId(member.getId());
                 user.setUpdatedAt(LocalDateTime.now());
                 userRepository.save(user);
+                made.put("linkedUserId", user.getId());
             }
             // Still create the credential tracking record so the member is visible in Member Credentials
             memberCredentialService.ensureCredentialRecord(member, null, user.getId());
-            return;
+            return made;
         } else {
             // Create new user account
             user = new User();
@@ -1188,7 +1333,8 @@ public class BulkProcessingService {
             user.setFirstLogin(true);
             user.setCreatedAt(LocalDateTime.now());
             userRepository.save(user);
-            
+            made.put("createdUserId", user.getId());
+
             // Create credential tracking record for admin visibility
             MemberCredential credential = new MemberCredential(
                 member.getId(),
@@ -1239,6 +1385,7 @@ public class BulkProcessingService {
                 }
             }
         }
+        return made;
     }
 
     private void createDefaultAccounts(Member member) {
@@ -1254,12 +1401,13 @@ public class BulkProcessingService {
         savingsAccount.setCreatedAt(LocalDateTime.now());
         savingsAccount = accountRepository.save(savingsAccount);
 
-        // Create opening balance transaction for savings if > 0
-        if (openingSavings != null && openingSavings.compareTo(BigDecimal.ZERO) > 0) {
+        // Opening balance entry for savings. Positive = a deposit. NEGATIVE = the member starts below zero: recorded as
+        // a withdrawal-type opening entry (amount stored positive), so the balance is negative and deposits pay it down.
+        if (openingSavings != null && openingSavings.signum() != 0) {
             Transaction savingsTx = new Transaction();
             savingsTx.setAccount(savingsAccount);
-            savingsTx.setTransactionType(Transaction.TransactionType.DEPOSIT);
-            savingsTx.setAmount(openingSavings);
+            savingsTx.setTransactionType(openingSavings.signum() > 0 ? Transaction.TransactionType.DEPOSIT : Transaction.TransactionType.WITHDRAWAL);
+            savingsTx.setAmount(openingSavings.abs());
             savingsTx.setDescription("Migration Opening Balance");
             savingsTx.setTransactionDate(member.getCreatedAt() != null ? member.getCreatedAt() : LocalDateTime.now());
             savingsTx.setCreatedBy(createdBy);
@@ -1372,6 +1520,11 @@ public class BulkProcessingService {
             g3.setMember(guarantor3);
             g3.setStatus(Guarantor.Status.PENDING);
             guarantorRepository.save(g3);
+        }
+
+        // Guarantors are optional on upload: leave a visible note so nobody is surprised at disbursement
+        if (guarantorRepository.findByLoanId(loan.getId()).isEmpty()) {
+            item.setErrorMessage("No guarantor yet - add one under Loans > Edit before this loan is disbursed.");
         }
     }
 
@@ -1752,6 +1905,12 @@ public class BulkProcessingService {
         result.put("status", approvalDecision);
         result.put("eligibleGuarantors", eligibleGuarantors);
         result.put("totalGuarantors", totalGuarantors);
+        if (totalGuarantors == 0 && "APPROVED".equals(approvalDecision)) {
+            // allowed (guarantors are optional on upload) but it cannot be disbursed until one is attached
+            result.put("guarantorPending", true);
+            item.setErrorMessage("Approved without a guarantor - add one under Loans > Edit before disbursement.");
+            bulkLoanItemRepository.save(item);
+        }
         result.put("approvedBy", approver.getUsername());
         result.put("approvedAt", LocalDateTime.now());
 
@@ -2002,6 +2161,28 @@ public class BulkProcessingService {
      * Delegates to the batch rollback service which handles all the complexity.
      */
     public Map<String, Object> rollbackBatch(Long batchId, User deletedBy, String reason) {
+        BulkBatch batch = getBatchById(batchId);
+        if (BulkBatchReversalService.supports(batch.getBatchType())) {
+            return batchReversalService.reverse(batchId, deletedBy, reason);
+        }
         return batchRollbackService.rollbackBatch(batchId, deletedBy, reason);
+    }
+
+    /** What reversing this upload would do, and anything that stops it - changes nothing. */
+    public Map<String, Object> previewReversal(Long batchId) {
+        BulkBatch batch = getBatchById(batchId);
+        if (!BulkBatchReversalService.supports(batch.getBatchType())) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("batchNumber", batch.getBatchNumber());
+            m.put("batchType", batch.getBatchType());
+            if ("LOAN_MIGRATION".equals(batch.getBatchType())) {
+                return batchRollbackService.preview(batchId);
+            }
+            m.put("canReverse", false);
+            m.put("blockers", new ArrayList<String>(List.of("Reversal is not available for this upload type.")));
+            m.put("summary", new LinkedHashMap<String, Object>());
+            return m;
+        }
+        return batchReversalService.preview(batchId);
     }
 }

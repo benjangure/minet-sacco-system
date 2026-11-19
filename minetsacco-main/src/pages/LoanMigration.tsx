@@ -8,6 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -37,6 +46,27 @@ interface MigrationResult {
   message: string;
 }
 
+interface MigrationBatch {
+  id: number;
+  batchNumber: string;
+  status: string;
+  totalRecords: number;
+  successfulRecords: number;
+  failedRecords: number;
+  totalAmount: number;
+  uploadedAt: string;
+  uploadedByUsername: string;
+  reversedAt?: string;
+  reversedBy?: string;
+  reversalReason?: string;
+}
+
+interface ReversalPreview {
+  canReverse: boolean;
+  blockers: string[];
+  summary: Record<string, string | number>;
+}
+
 interface LoanProduct {
   id: number;
   name: string;
@@ -60,6 +90,8 @@ interface MigrationItem {
   outstandingBalance: number;
   guarantorshipType: string;
   status: string;
+  migrationMode?: string | null;
+  overpaymentId?: number | null;
   errorMessage: string | null;
   totalInterest: number | null;
   totalRepayable: number | null;
@@ -76,6 +108,66 @@ export default function LoanMigration() {
   const [items, setItems] = useState<MigrationItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [loanProducts, setLoanProducts] = useState<LoanProduct[]>([]);
+  const [batches, setBatches] = useState<MigrationBatch[]>([]);
+  const [reverseBatch, setReverseBatch] = useState<MigrationBatch | null>(null);
+  const [reversePreview, setReversePreview] = useState<ReversalPreview | null>(null);
+  const [reversePreviewLoading, setReversePreviewLoading] = useState(false);
+  const [reverseReason, setReverseReason] = useState("");
+  const [reversing, setReversing] = useState(false);
+  const role = String(session?.user?.role || "").toUpperCase();
+  const canReverse = role === "TREASURER";
+
+  const loadBatches = async () => {
+    if (role !== "TREASURER" && role !== "CREDIT_COMMITTEE") return;
+    try {
+      const res = await api.get("/bulk/batches");
+      const all = res.data?.data || [];
+      setBatches(all.filter((b: any) => b.batchType === "LOAN_MIGRATION"));
+    } catch {
+      // Non-critical
+    }
+  };
+
+  useEffect(() => {
+    loadBatches();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey, role]);
+
+  const openReverse = async (b: MigrationBatch) => {
+    setReverseBatch(b);
+    setReverseReason("");
+    setReversePreview(null);
+    setReversePreviewLoading(true);
+    try {
+      const res = await api.get(`/bulk/batches/${b.id}/reversal-preview`);
+      if (res.data?.success) setReversePreview(res.data.data as ReversalPreview);
+      else setReversePreview({ canReverse: false, blockers: [res.data?.message || "Could not check this migration"], summary: {} });
+    } catch (err: any) {
+      setReversePreview({ canReverse: false, blockers: [err.response?.data?.message || "Could not check this migration. Try again."], summary: {} });
+    } finally {
+      setReversePreviewLoading(false);
+    }
+  };
+
+  const confirmReverse = async () => {
+    if (!reverseBatch || reverseReason.trim().length < 5) return;
+    setReversing(true);
+    try {
+      const res = await api.delete(`/bulk/batches/${reverseBatch.id}`, { params: { reason: reverseReason.trim() } });
+      if (res.data?.success) {
+        toast({ title: "Migration reversed", description: `${reverseBatch.batchNumber} was reversed. The loans it created are removed and the guarantors' savings unfrozen.` });
+        if (result?.batchId === reverseBatch.id) { setResult(null); setItems([]); }
+        setReverseBatch(null);
+        loadBatches();
+      } else {
+        toast({ title: "Could not reverse", description: res.data?.message || "Reversal failed", variant: "destructive" });
+      }
+    } catch (err: any) {
+      toast({ title: "Could not reverse", description: err.response?.data?.message || err.message || "Reversal failed", variant: "destructive" });
+    } finally {
+      setReversing(false);
+    }
+  };
 
   // Fetch active loan products on mount
   useEffect(() => {
@@ -118,6 +210,7 @@ export default function LoanMigration() {
 
       const data: MigrationResult = response.data;
       setResult(data);
+      loadBatches();
 
       // Load item details
       if (data.batchId) {
@@ -300,6 +393,106 @@ export default function LoanMigration() {
         </CardContent>
       </Card>
 
+      {/* Past migrations - the treasurer can reverse one that went wrong */}
+      {batches.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Previous migrations</CardTitle>
+            <CardDescription>
+              {canReverse
+                ? "If a migration was wrong (for example missing balances), reverse it, correct the file and upload again. A reversal removes the loans it created, unfreezes the guarantors' savings and corrects the ledger."
+                : "Migrations that have been uploaded."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Batch</TableHead>
+                  <TableHead>Uploaded</TableHead>
+                  <TableHead>By</TableHead>
+                  <TableHead>Rows</TableHead>
+                  <TableHead>Principal</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {batches.map((b) => (
+                  <TableRow key={b.id}>
+                    <TableCell className="font-medium">{b.batchNumber}</TableCell>
+                    <TableCell>{b.uploadedAt ? new Date(b.uploadedAt).toLocaleString() : "-"}</TableCell>
+                    <TableCell>{b.uploadedByUsername}</TableCell>
+                    <TableCell>{b.successfulRecords}✓ / {b.failedRecords}✗</TableCell>
+                    <TableCell>{formatCurrency(b.totalAmount)}</TableCell>
+                    <TableCell><Badge variant="secondary">{b.status.replace(/_/g, " ")}</Badge></TableCell>
+                    <TableCell className="text-right">
+                      {canReverse && (b.status === "COMPLETED" || b.status === "PARTIALLY_COMPLETED") && (
+                        <Button size="sm" variant="outline" className="border-red-300 text-red-700 hover:bg-red-50" onClick={() => openReverse(b)}>
+                          Reverse migration
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      <Dialog open={!!reverseBatch} onOpenChange={(open) => { if (!open) setReverseBatch(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-red-600">Reverse migration — this cannot be undone</DialogTitle>
+            <DialogDescription>
+              {reverseBatch?.batchNumber}: removes every loan this file created, releases their guarantors and unfreezes the pledged savings.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            {reversePreviewLoading && <p className="text-sm text-muted-foreground">Checking whether this migration can be reversed...</p>}
+            {reversePreview && reversePreview.canReverse && (
+              <div className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-900">
+                <p className="font-medium">Ready to reverse</p>
+                <ul className="mt-1 list-disc pl-5 text-xs">
+                  {Object.entries(reversePreview.summary).map(([k, v]) => (
+                    <li key={k}>{k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase())}: {String(v)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {reversePreview && !reversePreview.canReverse && (
+              <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                <p className="font-medium">This migration cannot be reversed yet — nothing will be changed:</p>
+                <ul className="mt-1 list-disc pl-5 text-xs max-h-40 overflow-y-auto">
+                  {reversePreview.blockers.map((m, i) => <li key={i}>{m}</li>)}
+                </ul>
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="reverseReason" className="text-sm">Reason for reversal (required)</Label>
+              <Textarea
+                id="reverseReason"
+                rows={3}
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+                placeholder="Why is this migration being reversed? It is kept in the audit trail."
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setReverseBatch(null)} disabled={reversing}>Cancel</Button>
+              <Button
+                className="bg-red-600 hover:bg-red-700"
+                onClick={confirmReverse}
+                disabled={reversing || reversePreviewLoading || !reversePreview?.canReverse || reverseReason.trim().length < 5}
+              >
+                {reversing ? "Reversing..." : "Confirm reversal"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Result Summary */}
       {result && (
         <Card>
@@ -400,15 +593,17 @@ export default function LoanMigration() {
                       <TableCell>{item.rowNumber}</TableCell>
                       <TableCell className="font-medium">{item.employeeId}</TableCell>
                       <TableCell>{item.loanProductName}</TableCell>
-                      <TableCell>{formatCurrency(item.principalAmount)}</TableCell>
+                      <TableCell>{item.overpaymentId ? `${formatCurrency(Math.abs(item.principalAmount))} owed to member` : formatCurrency(item.principalAmount)}</TableCell>
                       <TableCell>{item.termMonths}m</TableCell>
-                      <TableCell>{getLoanStatusBadge(item.loanStatus)}</TableCell>
-                      <TableCell>{formatCurrency(item.outstandingBalance)}</TableCell>
+                      <TableCell>{item.overpaymentId ? "Overpayment" : getLoanStatusBadge(item.loanStatus)}</TableCell>
+                      <TableCell>{item.overpaymentId ? "-" : formatCurrency(item.outstandingBalance)}</TableCell>
                       <TableCell>{formatCurrency(item.monthlyRepayment)}</TableCell>
                       <TableCell>
                         <Badge variant="outline">{item.guarantorshipType}</Badge>
                       </TableCell>
-                      <TableCell>{getStatusBadge(item.status)}</TableCell>
+                      <TableCell>
+                        {item.overpaymentId ? <Badge className="bg-amber-100 text-amber-800">Held for member</Badge> : getStatusBadge(item.status)}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

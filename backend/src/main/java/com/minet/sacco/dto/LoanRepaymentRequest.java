@@ -21,6 +21,21 @@ public class LoanRepaymentRequest {
 
     private String transactionReference;
 
+    /** Optional: the day the repayment was really made. Blank means today. */
+    private java.time.LocalDate paymentDate;
+
+    /**
+     * When the amount is more than the loan still owes: false (default) refuses it; true repays the loan in full
+     * and holds the excess for the member as an overpayment (to be refunded, or moved to savings on request).
+     */
+    private Boolean allowOverpayment;
+
+    public Boolean getAllowOverpayment() { return allowOverpayment; }
+    public void setAllowOverpayment(Boolean allowOverpayment) { this.allowOverpayment = allowOverpayment; }
+
+    public java.time.LocalDate getPaymentDate() { return paymentDate; }
+    public void setPaymentDate(java.time.LocalDate paymentDate) { this.paymentDate = paymentDate; }
+
     // Getters and Setters
     public Long getLoanId() { return loanId; }
     public void setLoanId(Long loanId) { this.loanId = loanId; }

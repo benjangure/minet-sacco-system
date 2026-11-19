@@ -34,6 +34,15 @@ interface BulkBatch {
   approvedByUsername?: string;
   approvedAt?: string;
   processedAt?: string;
+  reversedAt?: string;
+  reversedBy?: string;
+  reversalReason?: string;
+}
+
+interface ReversalPreview {
+  canReverse: boolean;
+  blockers: string[];
+  summary: Record<string, string | number>;
 }
 
 interface BulkTransactionItem {
@@ -114,6 +123,7 @@ const statusColors: Record<string, string> = {
   COMPLETED: "bg-green-100 text-green-800",
   PARTIALLY_COMPLETED: "bg-orange-100 text-orange-800",
   REJECTED: "bg-red-100 text-red-800",
+  REVERSED: "bg-gray-200 text-gray-700",
 };
 
 interface Fund {
@@ -144,6 +154,8 @@ function BulkProcessingContent() {
   const [guarantorValidationDialogOpen, setGuarantorValidationDialogOpen] = useState(false);
   const [deleteBatchDialogOpen, setDeleteBatchDialogOpen] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
+  const [reversalPreview, setReversalPreview] = useState<ReversalPreview | null>(null);
+  const [reversalPreviewLoading, setReversalPreviewLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [batchType, setBatchType] = useState("MONTHLY_CONTRIBUTIONS");
   const [rejectionReason, setRejectionReason] = useState("");
@@ -862,11 +874,31 @@ function BulkProcessingContent() {
     }
   };
 
+  // Opens the reversal dialog and asks the server what it would do (and whether anything stops it).
+  const openReverseDialog = async () => {
+    if (!selectedBatch) return;
+    setDeleteBatchDialogOpen(true);
+    setReversalPreview(null);
+    setReversalPreviewLoading(true);
+    try {
+      const response = await nativeFetch(`${API_BASE_URL}/bulk/batches/${selectedBatch.id}/reversal-preview`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (data.success) setReversalPreview(data.data as ReversalPreview);
+      else setReversalPreview({ canReverse: false, blockers: [data.message || "Could not check this upload"], summary: {} });
+    } catch {
+      setReversalPreview({ canReverse: false, blockers: ["Could not check this upload. Try again."], summary: {} });
+    } finally {
+      setReversalPreviewLoading(false);
+    }
+  };
+
   const handleDeleteBatch = async () => {
-    if (!selectedBatch || !deleteReason.trim()) {
+    if (!selectedBatch || deleteReason.trim().length < 5) {
       toast({
-        title: "Deletion Reason Required",
-        description: "Please provide a reason for deletion",
+        title: "Reason Required",
+        description: "Please give a reason for reversing this upload",
         variant: "destructive",
       });
       return;
@@ -889,6 +921,9 @@ function BulkProcessingContent() {
         const summary = [
           data.data.loansDeleted > 0 && `${data.data.loansDeleted} loans removed`,
           data.data.guarantorsReleased > 0 && `${data.data.guarantorsReleased} guarantors released`,
+          data.data.membersRemoved > 0 && `${data.data.membersRemoved} members removed`,
+          data.data.membersRestored > 0 && `${data.data.membersRestored} members restored`,
+          data.data.repaymentsReversed > 0 && `${data.data.repaymentsReversed} loan repayments reversed`,
           data.data.transactionsReversed > 0 && `${data.data.transactionsReversed} transactions reversed`,
           data.data.accountsAdjusted > 0 && `${data.data.accountsAdjusted} accounts adjusted`,
         ]
@@ -896,8 +931,8 @@ function BulkProcessingContent() {
           .join(", ");
 
         toast({
-          title: "Batch Deleted Successfully",
-          description: `Batch deleted. ${summary}`,
+          title: "Upload Reversed",
+          description: `The upload was reversed. ${summary}`,
         });
         setDeleteBatchDialogOpen(false);
         setDetailsDialogOpen(false);
@@ -905,7 +940,7 @@ function BulkProcessingContent() {
         fetchBatches();
       } else {
         toast({
-          title: "Deletion Failed",
+          title: "Could Not Reverse",
           description: data.message,
           variant: "destructive",
         });
@@ -913,7 +948,7 @@ function BulkProcessingContent() {
     } catch (error) {
       toast({
         title: "Error",
-        description: "Failed to delete batch",
+        description: "Failed to reverse the upload",
         variant: "destructive",
       });
     } finally {
@@ -958,6 +993,7 @@ function BulkProcessingContent() {
             "Loan Repayment Interest Amount": "",
             "Loan Repayment Payment Method": "SALARY_DEDUCTION",
             ...fundColumns,
+            "Date": "2026-10-31",
           };
 
           // Add loan columns only if member has active loans (optional)
@@ -971,6 +1007,7 @@ function BulkProcessingContent() {
             "Loan Repayment Interest Amount": 1500,
             "Loan Repayment Payment Method": "SALARY_DEDUCTION",
             ...fundColumns,
+            "Date": "2026-10-31",
           };
 
           const rowWithoutLoan = {
@@ -983,6 +1020,7 @@ function BulkProcessingContent() {
             "Loan Repayment Interest Amount": "",
             "Loan Repayment Payment Method": "",
             ...fundColumns,
+            "Date": "",
           };
 
           data = [baseRow, rowWithLoan, rowWithoutLoan];
@@ -1376,7 +1414,7 @@ function BulkProcessingContent() {
                     <li>• Bank Name, Bank Account, Bank Branch (optional)</li>
                     <li>• Next of Kin, NOK Phone, NOK Relationship (optional)</li>
                     <li>• Date Joined (optional, DD/MM/YYYY — defaults to today)</li>
-                    <li>• Opening Savings Balance (optional — defaults to 0)</li>
+                    <li>• Opening Savings Balance (optional — defaults to 0). A NEGATIVE number is allowed: the member's savings starts below zero, it is recorded as their opening balance, and deposits pay it down.</li>
                     <li>• Opening Shares Balance (optional — defaults to 3000)</li>
                   </ul>
                 </div>
@@ -1495,9 +1533,9 @@ function BulkProcessingContent() {
                 <AlertDescription>
                   <strong>Excel Template Format:</strong>
                   <br />
-                  Employee ID | Savings | Shares | Loan Repayment | Loan Number | Loan Repayment Principal Amount | Loan Repayment Interest Amount | Loan Repayment Payment Method
+                  Employee ID | Savings | Shares | Loan Repayment | Loan Number | Loan Repayment Principal Amount | Loan Repayment Interest Amount | Loan Repayment Payment Method | (fund columns) | Date
                   <br />
-                  <span className="text-xs text-gray-600">Shares column must always be present (can be 0). Provide loan split values when you want to record principal and interest separately.</span>
+                  <span className="text-xs text-gray-600">The last column, Date (YYYY-MM-DD), is optional: it is the day that row's money really moved. Leave it blank to use today. Dates in the future are refused. Shares column must always be present (can be 0). Provide loan split values when you want to record principal and interest separately. A NEGATIVE amount in any contribution column is a deduction from the member's savings: if they have less (or none), their savings goes below zero and later deposits pay it down.</span>
                 </AlertDescription>
               </Alert>
 
@@ -2125,7 +2163,7 @@ function BulkProcessingContent() {
                               <TableRow key={item.id}>
                                 <TableCell>{item.rowNumber}</TableCell>
                                 <TableCell className="font-medium">{item.memberNumber}</TableCell>
-                                <TableCell className="text-xs">{item.savingsAmount > 0 ? formatCurrency(item.savingsAmount) : "-"}</TableCell>
+                                <TableCell className="text-xs">{item.savingsAmount ? formatCurrency(item.savingsAmount) : "-"}</TableCell>
                                 <TableCell className="text-xs">{item.sharesAmount > 0 ? formatCurrency(item.sharesAmount) : "-"}</TableCell>
                                 <TableCell className="text-xs">{item.loanRepaymentAmount > 0 ? formatCurrency(item.loanRepaymentAmount) : "-"}</TableCell>
                                 <TableCell className="text-xs">{item.loanRepaymentPrincipalAmount > 0 ? formatCurrency(item.loanRepaymentPrincipalAmount) : "-"}</TableCell>
@@ -2136,7 +2174,7 @@ function BulkProcessingContent() {
                                   const fundAmount = (item as any)[fundKey] || 0;
                                   return (
                                     <TableCell key={fund.id} className="text-xs">
-                                      {fundAmount > 0 ? formatCurrency(fundAmount) : "-"}
+                                      {fundAmount ? formatCurrency(fundAmount) : "-"}
                                     </TableCell>
                                   );
                                 })}
@@ -2280,16 +2318,29 @@ function BulkProcessingContent() {
               {user?.role === "TREASURER" &&
                 (selectedBatch.status === "COMPLETED" || selectedBatch.status === "PARTIALLY_COMPLETED") &&
                 (selectedBatch.batchType === "LOAN_MIGRATION" ||
-                  selectedBatch.batchType === "MONTHLY_CONTRIBUTIONS") && (
+                  selectedBatch.batchType === "MONTHLY_CONTRIBUTIONS" ||
+                  selectedBatch.batchType === "MEMBER_REGISTRATION") && (
                   <div className="pt-4 border-t mt-4">
                     <Button
-                      onClick={() => setDeleteBatchDialogOpen(true)}
+                      onClick={openReverseDialog}
                       className="bg-red-600 hover:bg-red-700 text-white"
                     >
-                      Delete Batch
+                      Reverse Upload
                     </Button>
                   </div>
                 )}
+
+              {selectedBatch.status === "REVERSED" && (
+                <Alert className="border-gray-300 bg-gray-50 mt-4">
+                  <AlertCircle className="h-4 w-4 text-gray-600" />
+                  <AlertDescription className="text-gray-800 text-sm">
+                    <strong>Reversed</strong>
+                    {selectedBatch.reversedBy ? ` by ${selectedBatch.reversedBy}` : ""}
+                    {selectedBatch.reversedAt ? ` on ${new Date(selectedBatch.reversedAt).toLocaleString()}` : ""}.
+                    {selectedBatch.reversalReason ? ` Reason: ${selectedBatch.reversalReason}` : ""}
+                  </AlertDescription>
+                </Alert>
+              )}
             </div>
           )}
         </DialogContent>
@@ -2299,9 +2350,9 @@ function BulkProcessingContent() {
       <Dialog open={deleteBatchDialogOpen} onOpenChange={setDeleteBatchDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="text-red-600">Delete Batch — This cannot be undone</DialogTitle>
+            <DialogTitle className="text-red-600">Reverse Upload — This cannot be undone</DialogTitle>
             <DialogDescription>
-              Permanently delete this batch and all its transaction items
+              Undo everything this upload did. It is all reversed, or nothing is.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -2312,10 +2363,7 @@ function BulkProcessingContent() {
                     Batch: <span className="font-bold">{selectedBatch.batchNumber}</span>
                   </p>
                   <p className="text-sm text-red-800 mt-1">
-                    Type:{" "}
-                    {selectedBatch.batchType === "LOAN_MIGRATION"
-                      ? "Loan Migration"
-                      : "Monthly Contributions"}
+                    Type: {formatBatchType(selectedBatch.batchType)}
                   </p>
                 </div>
 
@@ -2324,17 +2372,47 @@ function BulkProcessingContent() {
                   <AlertDescription className="text-red-800 text-sm">
                     {selectedBatch.batchType === "LOAN_MIGRATION"
                       ? "This will permanently delete all loans, release all guarantor pledges, and unfreeze savings created by this batch."
-                      : "This will permanently reverse all transactions and restore account balances to their state before this batch."}
+                      : selectedBatch.batchType === "MEMBER_REGISTRATION"
+                        ? "New members added by this upload are removed (with their accounts, opening balances and logins). Existing members are put back as they were. The ledger is corrected automatically."
+                        : "Every deposit and loan repayment from this upload is removed, balances and loans are put back exactly as they were, and the ledger is corrected automatically."}
                   </AlertDescription>
                 </Alert>
 
+                {(
+                  <div className="text-sm">
+                    {reversalPreviewLoading && <p className="text-gray-600">Checking whether this upload can be reversed...</p>}
+                    {reversalPreview && reversalPreview.canReverse && (
+                      <div className="rounded border border-green-200 bg-green-50 p-3 text-green-900">
+                        <p className="font-medium">Ready to reverse</p>
+                        <ul className="mt-1 list-disc pl-5 text-xs">
+                          {Object.entries(reversalPreview.summary).map(([k, v]) => (
+                            <li key={k}>
+                              {k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase())}: {String(v)}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {reversalPreview && !reversalPreview.canReverse && (
+                      <div className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                        <p className="font-medium">This upload cannot be reversed yet — nothing will be changed:</p>
+                        <ul className="mt-1 list-disc pl-5 text-xs max-h-40 overflow-y-auto">
+                          {reversalPreview.blockers.map((b, i) => (
+                            <li key={i}>{b}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <Label htmlFor="deleteReason" className="text-sm">
-                    Reason for Deletion (Required)
+                    Reason for Reversal (Required)
                   </Label>
                   <Textarea
                     id="deleteReason"
-                    placeholder="Reason for deletion..."
+                    placeholder="Why is this upload being reversed? This is kept in the audit trail."
                     value={deleteReason}
                     onChange={(e) => setDeleteReason(e.target.value)}
                     className="text-sm"
@@ -2355,10 +2433,14 @@ function BulkProcessingContent() {
                   </Button>
                   <Button
                     onClick={handleDeleteBatch}
-                    disabled={loading || !deleteReason.trim()}
+                    disabled={
+                      loading ||
+                      deleteReason.trim().length < 5 ||
+                      reversalPreviewLoading || !reversalPreview?.canReverse
+                    }
                     className="bg-red-600 hover:bg-red-700"
                   >
-                    {loading ? "Deleting..." : "Confirm Delete"}
+                    {loading ? "Reversing..." : "Confirm Reversal"}
                   </Button>
                 </div>
               </>

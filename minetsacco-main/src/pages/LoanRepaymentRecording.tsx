@@ -185,13 +185,19 @@ const LoanRepaymentRecording = () => {
       return;
     }
 
-    if (total > selectedLoan.outstandingBalance) {
-      toast({ 
-        title: "Error", 
-        description: `Amount cannot exceed outstanding balance of ${formatCurrency(selectedLoan.outstandingBalance)}`, 
-        variant: "destructive" 
-      });
-      return;
+    // More than the loan owes (for example the member paid at the bank AND the salary deduction still ran):
+    // repay the loan in full and hold the extra for the member instead of refusing the money.
+    let allowOverpayment = false;
+    if (total > selectedLoan.outstandingBalance + 0.005) {
+      const extra = total - selectedLoan.outstandingBalance;
+      const ok = window.confirm(
+        `This is ${formatCurrency(extra)} more than the loan still owes (${formatCurrency(selectedLoan.outstandingBalance)}).\n\n` +
+        `The loan will be repaid in full and the extra ${formatCurrency(extra)} will be HELD for the member as an overpayment.\n` +
+        `The treasurer refunds it, or moves it to the member's savings if the member asks.\n\n` +
+        `Record it?`
+      );
+      if (!ok) return;
+      allowOverpayment = true;
     }
 
     // Validate loan number format and belongs to employee
@@ -229,11 +235,19 @@ const LoanRepaymentRecording = () => {
           paymentMethod: repaymentForm.paymentMethod,
           referenceNumber: repaymentForm.referenceNumber,
           paymentDate: new Date(repaymentForm.paymentDate).toISOString(),
+          allowOverpayment,
         }),
       });
 
       if (response.ok) {
-        toast({ title: "Success", description: "Loan repayment recorded successfully" });
+        let held = 0;
+        try { held = Number((await response.json())?.data?.overpaymentHeld || 0); } catch { /* body is optional */ }
+        toast({
+          title: "Success",
+          description: held > 0
+            ? `Loan repaid. ${formatCurrency(held)} extra is held for the member (see Loan Overpayments).`
+            : "Loan repayment recorded successfully",
+        });
         setRepaymentDialogOpen(false);
         setRepaymentForm({
           amount: "",

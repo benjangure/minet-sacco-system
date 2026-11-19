@@ -97,4 +97,15 @@ public class LoanRepayment {
 
     public LocalDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+
+    // Not stored here: filled in when a repayment was larger than the loan owed and the excess was held for the member
+    @Transient
+    private BigDecimal overpaymentHeld;
+    @Transient
+    private Long overpaymentId;
+
+    public BigDecimal getOverpaymentHeld() { return overpaymentHeld; }
+    public void setOverpaymentHeld(BigDecimal overpaymentHeld) { this.overpaymentHeld = overpaymentHeld; }
+    public Long getOverpaymentId() { return overpaymentId; }
+    public void setOverpaymentId(Long overpaymentId) { this.overpaymentId = overpaymentId; }
 }

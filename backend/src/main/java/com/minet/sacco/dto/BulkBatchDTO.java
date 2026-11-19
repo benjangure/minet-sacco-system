@@ -19,6 +19,17 @@ public class BulkBatchDTO {
     private LocalDateTime approvedAt;
     private LocalDateTime processedAt;
 
+    private LocalDateTime reversedAt;
+    private String reversedBy;
+    private String reversalReason;
+
+    public LocalDateTime getReversedAt() { return reversedAt; }
+    public void setReversedAt(LocalDateTime reversedAt) { this.reversedAt = reversedAt; }
+    public String getReversedBy() { return reversedBy; }
+    public void setReversedBy(String reversedBy) { this.reversedBy = reversedBy; }
+    public String getReversalReason() { return reversalReason; }
+    public void setReversalReason(String reversalReason) { this.reversalReason = reversalReason; }
+
     // Getters and Setters
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }

@@ -17,6 +17,7 @@ const allMainItems = [
   { title: "Members", url: "/members", icon: Users, roles: ["admin", "treasurer", "loan_officer", "teller", "customer_support", "credit_committee"] },
   { title: "Loans", url: "/loans", icon: Landmark, roles: ["admin", "loan_officer", "credit_committee", "treasurer"] },
   { title: "Loan Repayments", url: "/loan-repayment-recording", icon: CheckCircle2, roles: ["teller", "treasurer"] },
+  { title: "Loan Overpayments", url: "/loan-overpayments", icon: CheckCircle2, roles: ["treasurer", "admin", "teller", "auditor", "credit_committee"] },
   { title: "Savings", url: "/savings", icon: PiggyBank, roles: ["admin", "treasurer", "teller"] },
   { title: "Member Transactions", url: "/member-transaction-history", icon: FileText, roles: ["admin", "treasurer", "loan_officer", "credit_committee", "auditor"] },
   { title: "Teller Member Context", url: "/teller-member-context", icon: Users, roles: ["teller"] },
@@ -29,7 +30,7 @@ const allMainItems = [
 
 const glAccountingItems = [
   { title: "GL Configuration", url: "/gl-configuration", icon: Sliders, roles: ["admin", "treasurer"] },
-  { title: "GL Manual Entries", url: "/gl-manual-entries", icon: Notebook, roles: ["treasurer", "admin"] },
+  { title: "GL Journal (Debit / Credit)", url: "/gl-journal", icon: Notebook, roles: ["treasurer", "admin", "auditor", "credit_committee"] },
 ];
 
 const kycItems = [

@@ -9,6 +9,7 @@ import { AppLayout } from "@/components/AppLayout";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import { Capacitor } from "@capacitor/core";
 import { InstallPrompt } from "@/components/InstallPrompt";
+import { MobileInstallGate } from "@/components/MobileInstallGate";
 import Index from "./pages/Index";
 import Login from "./pages/Login";
 import ForgotPassword from "./pages/ForgotPassword";
@@ -27,6 +28,7 @@ import FundConfiguration from "./pages/FundConfiguration";
 import LoanEligibilityRules from "./pages/LoanEligibilityRules";
 import BulkProcessing from "./pages/BulkProcessing";
 import LoanMigration from "./pages/LoanMigration";
+import LoanOverpayments from "./pages/LoanOverpayments";
 import KycApproval from "./pages/KycApproval";
 import KycDocumentUpload from "./pages/KycDocumentUpload";
 import KycUploadTracking from "./pages/KycUploadTracking";
@@ -49,8 +51,8 @@ import MemberTransactionHistory from "./pages/MemberTransactionHistory";
 import TellerMemberContext from "./pages/TellerMemberContext";
 import CustomerSupportPortal from "./pages/CustomerSupportPortal";
 import AuditReports from "./pages/AuditReports";
-import GLManualEntries from "./pages/GLManualEntries";
 import GLConfiguration from "./pages/GLConfiguration";
+import GLJournal from "./pages/GLJournal";
 // import DataMigration from "./pages/DataMigration"; // TODO: Old data migration page - replaced by Loan Migration
 // import DataMigrationMakerChecker from "./pages/DataMigrationMakerChecker"; // TODO: Not in use
 import MemberSuspension from "./pages/MemberSuspension";
@@ -62,14 +64,14 @@ const queryClient = new QueryClient();
 
 function PublicRoute({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth();
-  if (loading) return <div className="flex min-h-screen items-center justify-center"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
+  if (loading) return <div className="flex min-h-app items-center justify-center"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
   if (session) return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
 }
 
 function RootRoute() {
   const { session, loading, user } = useAuth();
-  if (loading) return <div className="flex min-h-screen items-center justify-center"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
+  if (loading) return <div className="flex min-h-app items-center justify-center"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
   
   // If logged in, redirect based on role
   if (session) {
@@ -106,6 +108,7 @@ const AppRoutes = () => (
     <Route path="/loans" element={<ProtectedRoute><AppLayout><Loans /></AppLayout></ProtectedRoute>} />
     <Route path="/loan-repayment-requests" element={<ProtectedRoute><AppLayout><LoanRepaymentRequests /></AppLayout></ProtectedRoute>} />
     <Route path="/loan-repayment-recording" element={<ProtectedRoute><AppLayout><LoanRepaymentRecording /></AppLayout></ProtectedRoute>} />
+    <Route path="/loan-overpayments" element={<ProtectedRoute><AppLayout><LoanOverpayments /></AppLayout></ProtectedRoute>} />
     <Route path="/savings" element={<ProtectedRoute><AppLayout><Savings /></AppLayout></ProtectedRoute>} />
     <Route path="/member-transaction-history" element={<ProtectedRoute><AppLayout><MemberTransactionHistory /></AppLayout></ProtectedRoute>} />
     <Route path="/teller-member-context" element={<ProtectedRoute><AppLayout><TellerMemberContext /></AppLayout></ProtectedRoute>} />
@@ -113,7 +116,8 @@ const AppRoutes = () => (
     <Route path="/audit-reports" element={<ProtectedRoute><AppLayout><AuditReports /></AppLayout></ProtectedRoute>} />
     <Route path="/reports" element={<ProtectedRoute><AppLayout><Reports /></AppLayout></ProtectedRoute>} />
     <Route path="/over-committed-guarantors" element={<ProtectedRoute><AppLayout><OverCommittedGuarantors /></AppLayout></ProtectedRoute>} />
-    <Route path="/gl-manual-entries" element={<ProtectedRoute><AppLayout><GLManualEntries /></AppLayout></ProtectedRoute>} />
+    <Route path="/gl-manual-entries" element={<Navigate to="/gl-journal" replace />} />
+    <Route path="/gl-journal" element={<ProtectedRoute><AppLayout><GLJournal /></AppLayout></ProtectedRoute>} />
     <Route path="/gl-configuration" element={<ProtectedRoute><AppLayout><GLConfiguration /></AppLayout></ProtectedRoute>} />
     <Route path="/bulk-processing" element={<ProtectedRoute><AppLayout><BulkProcessing /></AppLayout></ProtectedRoute>} />
     <Route path="/loan-migration" element={<ProtectedRoute><AppLayout><LoanMigration /></AppLayout></ProtectedRoute>} />
@@ -232,7 +236,9 @@ const App = () => (
         <InstallPrompt />
         <AuthProvider>
           <RefreshProvider>
-            <AppRoutes />
+            <MobileInstallGate>
+              <AppRoutes />
+            </MobileInstallGate>
           </RefreshProvider>
         </AuthProvider>
       </BrowserRouter>

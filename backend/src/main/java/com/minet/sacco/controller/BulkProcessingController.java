@@ -318,6 +318,17 @@ public class BulkProcessingController {
         }
     }
 
+    /** Shows what reversing an upload would do and anything that stops it. Changes nothing. */
+    @GetMapping("/batches/{id}/reversal-preview")
+    @PreAuthorize("hasRole('ROLE_TREASURER')")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> reversalPreview(@PathVariable Long id) {
+        try {
+            return ResponseEntity.ok(new ApiResponse<>(true, "OK", bulkProcessingService.previewReversal(id)));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(new ApiResponse<>(false, e.getMessage(), null));
+        }
+    }
+
     @DeleteMapping("/batches/{id}")
     @PreAuthorize("hasRole('ROLE_TREASURER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> deleteBatch(
@@ -356,6 +367,9 @@ public class BulkProcessingController {
         }
         dto.setApprovedAt(batch.getApprovedAt());
         dto.setProcessedAt(batch.getProcessedAt());
+        dto.setReversedAt(batch.getReversedAt());
+        dto.setReversedBy(batch.getReversedBy());
+        dto.setReversalReason(batch.getReversalReason());
         return dto;
     }
 

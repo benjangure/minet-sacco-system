@@ -15,6 +15,11 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
 
     List<Transaction> findByAccountId(Long accountId);
 
+    /** Used by bulk processing to find the ledger rows a repayment just created on a member's account. */
+    List<Transaction> findByAccountIdAndIdGreaterThan(Long accountId, Long id);
+
+    java.util.Optional<Transaction> findTopByAccountIdOrderByIdDesc(Long accountId);
+
     List<Transaction> findByTransactionType(Transaction.TransactionType transactionType);
 
     // ===== Report queries (database-side filtering; avoids loading the whole ledger) =====

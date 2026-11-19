@@ -96,7 +96,7 @@ function PasswordSetupContent({ state }: { state: LocationState }) {
   );
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary/10 to-primary/5 flex items-center justify-center p-4">
+    <div className="min-h-app bg-gradient-to-br from-primary/10 to-primary/5 flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         <Card className="border-none shadow-lg">
           <CardHeader className="space-y-2 text-center">

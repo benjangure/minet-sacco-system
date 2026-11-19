@@ -17,6 +17,12 @@ public class DepositRequest {
 
     private String accountType; // SAVINGS or SHARES
 
+    /** Optional: the day the money was really received. Blank means today. */
+    private java.time.LocalDate transactionDate;
+
+    public java.time.LocalDate getTransactionDate() { return transactionDate; }
+    public void setTransactionDate(java.time.LocalDate transactionDate) { this.transactionDate = transactionDate; }
+
     // Getters and Setters
     public Long getMemberId() { return memberId; }
     public void setMemberId(Long memberId) { this.memberId = memberId; }

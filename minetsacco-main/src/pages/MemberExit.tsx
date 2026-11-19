@@ -170,7 +170,7 @@ export default function MemberExit() {
 
   if (loading && pendingExits.length === 0 && approvedExits.length === 0) {
     return (
-      <div className="flex items-center justify-center h-screen">
+      <div className="flex items-center justify-center h-app">
         <Loader className="w-8 h-8 animate-spin text-blue-600" />
       </div>
     );
@@ -193,7 +193,7 @@ export default function MemberExit() {
 
   if (loading && pendingExits.length === 0 && approvedExits.length === 0) {
     return (
-      <div className="flex items-center justify-center h-screen">
+      <div className="flex items-center justify-center h-app">
         <Loader className="w-8 h-8 animate-spin text-blue-600" />
       </div>
     );

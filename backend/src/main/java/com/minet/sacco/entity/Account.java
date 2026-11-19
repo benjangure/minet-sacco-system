@@ -22,7 +22,8 @@ public class Account {
     @Enumerated(EnumType.STRING)
     private AccountType accountType = AccountType.SAVINGS;
 
-    @DecimalMin(value = "0.00")
+    // May be negative: a negative contribution deducts from savings even when there is nothing to deduct from;
+    // later deposits then pay the negative down. (frozenSavings below can never be negative.)
     private BigDecimal balance = BigDecimal.ZERO;
 
     @DecimalMin(value = "0.00")

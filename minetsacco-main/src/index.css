@@ -89,8 +89,45 @@
     @apply border-border;
   }
 
+  /* Space taken by the phone's status bar / navigation bar / notch. Capacitor (Android) and iOS report it;
+     on a normal desktop browser all four are 0, so nothing changes there. */
+  :root {
+    --sat: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+    --sab: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+    --sal: max(var(--safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
+    --sar: max(var(--safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
+  }
+
   body {
     @apply bg-background text-foreground;
+    padding-top: var(--sat);
+    padding-bottom: var(--sab);
+    padding-left: var(--sal);
+    padding-right: var(--sar);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* A solid strip behind the status bar, so scrolled content never shows through the clock and icons.
+     It sits above normal content and sticky bars (z-10) but below menus, dialogs and toasts. */
+  body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--sat);
+    background: hsl(var(--background));
+    z-index: 30;
+    pointer-events: none;
+  }
+
+  img, video, canvas, svg { max-width: 100%; }
+
+  /* Touch screens: no double-tap zoom delay, and 16px inputs so phones do not zoom in when a field is focused */
+  a, button, [role="button"], input, select, textarea, label { touch-action: manipulation; }
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
   }
 
   /* Prevent horizontal scroll on mobile and desktop */
@@ -171,4 +208,11 @@
   background: #f9fafb;
   border-left: 3px solid #dc2626;
   border-radius: 2px;
+}
+
+
+@layer utilities {
+  /* Full-screen containers that respect the dynamic phone viewport (address bar) and the system bars */
+  .h-app { height: calc(100vh - var(--sat) - var(--sab)); height: calc(100dvh - var(--sat) - var(--sab)); }
+  .min-h-app { min-height: calc(100vh - var(--sat) - var(--sab)); min-height: calc(100dvh - var(--sat) - var(--sab)); }
 }

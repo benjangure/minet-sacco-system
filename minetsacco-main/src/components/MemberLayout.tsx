@@ -67,7 +67,7 @@ export default function MemberLayout({
   };
 
   return (
-    <div className="flex h-screen bg-background overflow-hidden w-full">
+    <div className="flex h-app bg-background overflow-hidden w-full">
       {/* Sidebar - Fixed on desktop, hidden on mobile */}
       <div className={`hidden lg:block flex-shrink-0 transition-all duration-500 ease-in-out ${isSidebarCollapsed ? 'w-16' : 'w-64'}`}>
         <MemberSidebar
@@ -100,7 +100,7 @@ export default function MemberLayout({
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col h-screen overflow-hidden min-w-0">
+      <main className="flex-1 flex flex-col h-app overflow-hidden min-w-0">
         {/* Desktop Header */}
         <header className="hidden lg:flex h-14 items-center border-b bg-background px-4 lg:px-6 gap-4 flex-shrink-0">
           <h2 className="text-sm font-medium text-muted-foreground flex-1">
@@ -122,7 +122,7 @@ export default function MemberLayout({
         {/* Mobile Header - Simplified */}
         <header className="lg:hidden flex-shrink-0 bg-gradient-to-r from-red-600 to-red-700">
           {/* Single Top bar */}
-          <div className="h-14 flex items-center px-4 gap-3">
+          <div className="h-12 flex items-center px-3 sm:px-4 gap-2 sm:gap-3">
             <button onClick={() => setIsSidebarOpen(true)} className="text-white">
               <Menu className="w-6 h-6" />
             </button>

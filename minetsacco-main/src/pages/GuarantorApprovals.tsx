@@ -218,7 +218,7 @@ export default function GuarantorApprovals() {
   };
 
   if (loading) {
-    return <div className="flex justify-center items-center h-screen">Loading...</div>;
+    return <div className="flex justify-center items-center h-app">Loading...</div>;
   }
 
   return (

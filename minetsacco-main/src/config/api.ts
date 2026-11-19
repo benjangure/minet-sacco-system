@@ -6,6 +6,7 @@
 import axios from 'axios';
 import { Capacitor } from '@capacitor/core';
 import { getPlatformAdapter } from '@/utils/capacitorAxiosAdapter';
+import { isMemberPortalPath } from '@/config/portal';
 
 // Backend URL resolution
 //  - Native app (APK): VITE_NATIVE_BACKEND_URL (can be overridden in-app via setBackendUrl)
@@ -87,7 +88,7 @@ const readSessionToken = (key: string): string | null => {
  *  - everything else   -> staff session first
  */
 export const getAuthToken = (): string | null => {
-  const isMemberContext = window.location.pathname.startsWith('/member');
+  const isMemberContext = isMemberPortalPath();
 
   if (isMemberContext) {
     return readSessionToken('member_session') || localStorage.getItem('token') || readSessionToken('session');
@@ -132,18 +133,9 @@ api.interceptors.response.use(
           return Promise.reject(error);
         }
         
-        const isMemberPortal = currentPath.startsWith('/member');
-        const isStaffPortal = !isMemberPortal && (
-          currentPath.startsWith('/dashboard') ||
-          currentPath.startsWith('/loans') ||
-          currentPath.startsWith('/members') ||
-          currentPath.startsWith('/transactions') ||
-          currentPath.startsWith('/reports') ||
-          currentPath.startsWith('/settings') ||
-          currentPath.startsWith('/user-management') ||
-          currentPath.startsWith('/gl') ||
-          currentPath.startsWith('/administration')
-        );
+        const isMemberPortal = isMemberPortalPath(currentPath);
+        // Every page outside the member portal is a staff page
+        const isStaffPortal = !isMemberPortal;
 
         // Only redirect on truly protected routes, and only for session expiry
         // Check if the error message indicates session expiry (not just authorization failure)

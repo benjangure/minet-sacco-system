@@ -13,6 +13,7 @@ import logo from '@/assets/images/logo.png';
 import { BackendConnectionManager } from '@/components/BackendConnectionManager';
 import { getBackendUrl, setBackendUrl } from '@/config/api';
 import { getApiBaseUrl } from '@/config/api';
+import { friendlyAuthError } from '@/utils/authErrors';
 
 export default function MemberLogin() {
   const hasCheckedSession = useRef(false);
@@ -128,7 +129,7 @@ export default function MemberLogin() {
 
       if (result.error) {
         console.error('DEBUG: Login error received:', result.error.message);
-        setError(result.error.message);
+        setError(friendlyAuthError(result.error));
         setLoading(false);
         return;
       }
@@ -163,26 +164,11 @@ export default function MemberLogin() {
     } catch (err: any) {
       console.error('Login error:', err);
       
-      let errorMsg = 'Login failed. Please check your credentials.';
-      
-      if (err.response?.status === 0) {
-        errorMsg = 'Cannot connect to server. Check if backend is running and on same network.';
-      } else if (err.response?.data?.message) {
-        errorMsg = err.response.data.message;
-        // Improve error message for invalid credentials
-        if ((errorMsg.includes("Incorrect username or password") || 
-            errorMsg.includes("username or password")) && !errorMsg.includes("[HR debug")) {
-          errorMsg = "Invalid username or password";
-        }
-      } else if (err.message) {
-        errorMsg = err.message;
-        // Improve error message for invalid credentials
-        if ((errorMsg.includes("Incorrect username or password") || 
-            errorMsg.includes("username or password")) && !errorMsg.includes("[HR debug")) {
-          errorMsg = "Invalid username or password";
-        }
-      }
-      
+      // One short, clean sentence - never a raw server body or debug text
+      const errorMsg = err.response?.status === 0
+        ? 'Cannot reach the server. Check your internet connection and try again.'
+        : friendlyAuthError(err);
+
       console.error('DEBUG: Final error message:', errorMsg);
       setError(errorMsg);
       setLoading(false);
@@ -244,7 +230,7 @@ export default function MemberLogin() {
 
   return (
     <>
-      <div className="min-h-screen bg-gradient-to-br from-primary/10 to-primary/5 flex items-center justify-center p-4">
+      <div className="min-h-app bg-gradient-to-br from-primary/10 to-primary/5 flex items-center justify-center p-4">
         <div className="w-full max-w-md">
           <Card className="border-none shadow-lg">
             <CardHeader className="space-y-2 text-center">

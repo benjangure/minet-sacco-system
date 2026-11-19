@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "transactions")
+@jakarta.persistence.EntityListeners(TransactionJournalListener.class)
 public class Transaction {
 
     @Id

@@ -110,6 +110,14 @@ public class BulkMemberItem {
     public void setMember(Member member) { this.member = member; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+    /** JSON written when the row is processed: what it created or changed, so a reversal is exact. */
+    @Column(name = "reversal_snapshot", columnDefinition = "TEXT")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String reversalSnapshot;
+
+    public String getReversalSnapshot() { return reversalSnapshot; }
+    public void setReversalSnapshot(String reversalSnapshot) { this.reversalSnapshot = reversalSnapshot; }
+
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
     public LocalDateTime getProcessedAt() { return processedAt; }

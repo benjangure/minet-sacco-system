@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Link } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import logo from '@/assets/images/logo.png';
+import { friendlyAuthError } from "@/utils/authErrors";
 
 const Login = () => {
   const [usernameOrEmail, setUsernameOrEmail] = useState("");
@@ -37,7 +38,7 @@ const Login = () => {
     if (error) {
       toast({ 
         title: "Login Failed", 
-        description: error.message || "An unexpected error occurred", 
+        description: friendlyAuthError(error),
         variant: "destructive" 
       });
     } else {
@@ -63,7 +64,7 @@ const Login = () => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
+    <div className="flex min-h-app items-center justify-center bg-muted/30 p-4">
       <Card className="w-full max-w-md border-none shadow-lg">
         <CardHeader className="text-center space-y-2">
           <div className="mx-auto mb-4">

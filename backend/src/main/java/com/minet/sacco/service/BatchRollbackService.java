@@ -23,7 +23,6 @@ public class BatchRollbackService {
     
     private static final int ROLLBACK_DAYS_LIMIT = 30;
     private static final String BATCH_TYPE_LOAN_MIGRATION = "LOAN_MIGRATION";
-    private static final String BATCH_TYPE_MONTHLY_CONTRIBUTIONS = "MONTHLY_CONTRIBUTIONS";
     private static final String BATCH_STATUS_COMPLETED = "COMPLETED";
     private static final String BATCH_STATUS_PARTIALLY_COMPLETED = "PARTIALLY_COMPLETED";
 
@@ -56,6 +55,9 @@ public class BatchRollbackService {
 
     @Autowired
     private LoanMigrationSnapshotRepository loanMigrationSnapshotRepository;
+
+    @Autowired
+    private LoanOverpaymentService loanOverpaymentService;
 
     /**
      * Rollback a batch based on its type (LOAN_MIGRATION or MONTHLY_CONTRIBUTIONS).
@@ -90,21 +92,25 @@ public class BatchRollbackService {
                 );
             }
 
-            // SAFETY CHECK 3: Only process LOAN_MIGRATION or MONTHLY_CONTRIBUTIONS
+            // SAFETY CHECK 3: This service only handles LOAN_MIGRATION.
+            // MONTHLY_CONTRIBUTIONS and MEMBER_REGISTRATION are reversed by BulkBatchReversalService.
             String batchType = batch.getBatchType();
-            if (!batchType.equals(BATCH_TYPE_LOAN_MIGRATION) && !batchType.equals(BATCH_TYPE_MONTHLY_CONTRIBUTIONS)) {
+            if (!batchType.equals(BATCH_TYPE_LOAN_MIGRATION)) {
                 throw new IllegalArgumentException(
                         "Rollback not supported for this batch type: " + batchType
                 );
             }
 
-            // SAFETY CHECK 4: Batch must not be older than 30 days
-            LocalDateTime uploadedAt = batch.getUploadedAt();
-            LocalDateTime thirtyDaysAgo = LocalDateTime.now().minusDays(ROLLBACK_DAYS_LIMIT);
-            if (uploadedAt.isBefore(thirtyDaysAgo)) {
-                throw new IllegalArgumentException(
-                        "Cannot rollback batch older than 30 days. Batch was uploaded on: " + uploadedAt
-                );
+            // SAFETY CHECK 4: no fixed time limit. Instead the batch is checked loan by loan and refused
+            // if anything has happened to the migrated loans since (see blockers()).
+            if (reason == null || reason.trim().length() < 5) {
+                throw new IllegalArgumentException("Please give a reason for the reversal (at least a few words).");
+            }
+            List<String> blockers = blockers(batchId);
+            if (!blockers.isEmpty()) {
+                throw new IllegalArgumentException("This migration cannot be reversed yet - nothing was changed. "
+                        + String.join(" | ", blockers.subList(0, Math.min(blockers.size(), 8)))
+                        + (blockers.size() > 8 ? " | ... and " + (blockers.size() - 8) + " more." : ""));
             }
 
             // Execute rollback logic based on batch type
@@ -112,10 +118,6 @@ public class BatchRollbackService {
                 Map<String, Integer> result = rollbackLoanMigration(batchId);
                 loansDeleted = result.get("loansDeleted");
                 guarantorsReleased = result.get("guarantorsReleased");
-            } else if (batchType.equals(BATCH_TYPE_MONTHLY_CONTRIBUTIONS)) {
-                Map<String, Integer> result = rollbackMonthlyContributions(batchId);
-                transactionsReversed = result.get("transactionsReversed");
-                accountsAdjusted = result.get("accountsAdjusted");
             }
 
             // Delete items using native query to avoid validation cascade
@@ -123,8 +125,6 @@ public class BatchRollbackService {
             try {
                 if (batchType.equals(BATCH_TYPE_LOAN_MIGRATION)) {
                     loanMigrationItemRepository.deleteByBatch_Id(batchId);
-                } else if (batchType.equals(BATCH_TYPE_MONTHLY_CONTRIBUTIONS)) {
-                    bulkTransactionItemRepository.deleteByBatch_Id(batchId);
                 }
             } catch (Exception e) {
                 logger.warn("Standard batch deletion had validation issues, using fallback deletion: {}", e.getMessage());
@@ -133,11 +133,6 @@ public class BatchRollbackService {
                     List<LoanMigrationItem> items = loanMigrationItemRepository.findByBatch_Id(batchId);
                     for (LoanMigrationItem item : items) {
                         loanMigrationItemRepository.deleteById(item.getId());
-                    }
-                } else if (batchType.equals(BATCH_TYPE_MONTHLY_CONTRIBUTIONS)) {
-                    List<BulkTransactionItem> items = bulkTransactionItemRepository.findByBatch_Id(batchId);
-                    for (BulkTransactionItem item : items) {
-                        bulkTransactionItemRepository.deleteById(item.getId());
                     }
                 }
             }
@@ -205,6 +200,67 @@ public class BatchRollbackService {
     }
 
     /**
+     * What stops this migration from being reversed cleanly. Empty = safe to reverse.
+     * CREATE loans must still be untouched (no repayment recorded since); UPDATE rows need their saved snapshot.
+     */
+    public List<String> blockers(Long batchId) {
+        List<String> out = new ArrayList<>();
+        for (LoanMigrationItem item : loanMigrationItemRepository.findByBatch_Id(batchId)) {
+            String who = "Row " + item.getRowNumber() + " (" + item.getEmployeeId() + ")";
+            // a negative balance that was imported as money held for the member: it must still be held
+            if (item.getOverpaymentId() != null) {
+                LoanOverpayment op = loanOverpaymentService.find(item.getOverpaymentId()).orElse(null);
+                if (op == null) out.add(who + ": its overpayment record no longer exists.");
+                else if (!LoanOverpayment.HELD.equals(op.getStatus()))
+                    out.add(who + ": the KES " + op.getAmount().toPlainString() + " overpayment was already "
+                            + op.getStatus().replace('_', ' ').toLowerCase() + ", so it cannot be undone automatically.");
+                continue;
+            }
+            Loan loan = item.getLoan();
+            if (loan == null) continue; // failed row: nothing was created
+            if ("CREATE".equals(item.getMigrationMode())) {
+                int repayments = loanRepaymentRepository.findByLoanIdOrderByPaymentDateDesc(loan.getId()).size();
+                if (repayments > 0)
+                    out.add(who + ": loan " + loan.getLoanNumber() + " already has " + repayments
+                            + " repayment(s) recorded since the migration, which a reversal would erase.");
+            } else if ("UPDATE".equals(item.getMigrationMode()) && item.getSnapshot() == null) {
+                out.add(who + ": loan " + loan.getLoanNumber() + " was updated but its previous values were not saved, so it cannot be put back.");
+            }
+        }
+        return out;
+    }
+
+    /** Preview for the screen: can it be reversed, why not, and how many loans it would remove. */
+    public Map<String, Object> preview(Long batchId) {
+        BulkBatch batch = bulkBatchRepository.findById(batchId)
+                .orElseThrow(() -> new IllegalArgumentException("Batch not found with ID: " + batchId));
+        List<String> blockers = new ArrayList<>();
+        String st = batch.getStatus();
+        if (!BATCH_STATUS_COMPLETED.equals(st) && !BATCH_STATUS_PARTIALLY_COMPLETED.equals(st)) {
+            blockers.add("Only a processed migration (COMPLETED or PARTIALLY_COMPLETED) can be reversed. This one is " + st + ".");
+        } else {
+            blockers.addAll(blockers(batchId));
+        }
+        int creates = 0, updates = 0, overpayments = 0;
+        for (LoanMigrationItem item : loanMigrationItemRepository.findByBatch_Id(batchId)) {
+            if (item.getOverpaymentId() != null) { overpayments++; continue; }
+            if (item.getLoan() == null) continue;
+            if ("UPDATE".equals(item.getMigrationMode())) updates++; else creates++;
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("loansToRemove", creates);
+        summary.put("loansToRestore", updates);
+        if (overpayments > 0) summary.put("overpaymentsToRemove", overpayments);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("batchNumber", batch.getBatchNumber());
+        out.put("batchType", batch.getBatchType());
+        out.put("canReverse", blockers.isEmpty());
+        out.put("blockers", blockers);
+        out.put("summary", summary);
+        return out;
+    }
+
+    /**
      * Rollback logic for LOAN_MIGRATION batches with MODE-AWARE handling.
      * 
      * CREATE mode (loan_number is blank):
@@ -230,12 +286,20 @@ public class BatchRollbackService {
         List<LoanMigrationItem> items = loanMigrationItemRepository.findByBatch_Id(batchId);
 
         for (LoanMigrationItem item : items) {
+            // negative balances that were imported as money held for the member: take them back out
+            if (item.getOverpaymentId() != null) {
+                loanOverpaymentService.cancelHeld(item.getOverpaymentId(), "loan migration batch " + item.getBatch().getBatchNumber() + " was reversed");
+                continue;
+            }
             Loan loan = item.getLoan();
             if (loan != null) {
                 String migrationMode = item.getMigrationMode();
 
                 if ("CREATE".equals(migrationMode)) {
                     // ============ CREATE MODE: Delete entire loan ============
+                    // The migration item itself points at the loan (foreign key), so let go of it first
+                    item.setLoan(null);
+                    loanMigrationItemRepository.saveAndFlush(item);
                     loansDeleted += rollbackCreateModeLoan(loan);
                 } else if ("UPDATE".equals(migrationMode)) {
                     // ============ UPDATE MODE: Restore from snapshot ============
@@ -330,181 +394,5 @@ public class BatchRollbackService {
 
         logger.info("UPDATE mode loan {} rolled back (restored to pre-update state)", loan.getId());
         return 0; // UPDATE mode rollback doesn't delete loans, just restores them
-    }
-
-    /**
-     * Rollback logic for MONTHLY_CONTRIBUTIONS batches.
-     * For each successful transaction item:
-     * 1. Delete all transactions (savings, shares, fund types, or loan repayment)
-     * 2. Restore the corresponding account balance or loan balance
-     * 3. Clear FK references before item deletion
-     *
-     * @param batchId ID of the batch to rollback
-     * @return Map with transactionsReversed and accountsAdjusted counts
-     */
-    private Map<String, Integer> rollbackMonthlyContributions(Long batchId) {
-        int transactionsReversed = 0;
-        int accountsAdjusted = 0;
-
-        // Get all BulkTransactionItem records where status = SUCCESS
-        List<BulkTransactionItem> items = bulkTransactionItemRepository.findByBatch_IdAndStatus(batchId, "SUCCESS");
-
-        for (BulkTransactionItem item : items) {
-            // Handle savings transaction
-            if (item.getSavingsTransaction() != null) {
-                Transaction transaction = item.getSavingsTransaction();
-                Account account = transaction.getAccount();
-
-                // Subtract savings amount from account balance
-                account.setBalance(account.getBalance().subtract(item.getSavingsAmount()));
-                accountRepository.save(account);
-
-                // Delete the transaction
-                transactionRepository.deleteById(transaction.getId());
-                item.setSavingsTransaction(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Handle shares transaction
-            if (item.getSharesTransaction() != null) {
-                Transaction transaction = item.getSharesTransaction();
-                Account account = transaction.getAccount();
-
-                // Subtract shares amount from account balance
-                account.setBalance(account.getBalance().subtract(item.getSharesAmount()));
-                accountRepository.save(account);
-
-                // Delete the transaction
-                transactionRepository.deleteById(transaction.getId());
-                item.setSharesTransaction(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Handle benevolent fund transaction
-            if (item.getBenevolentFundTransaction() != null) {
-                Transaction transaction = item.getBenevolentFundTransaction();
-                Account account = transaction.getAccount();
-
-                // Subtract amount from account balance
-                account.setBalance(account.getBalance().subtract(item.getBenevolentFundAmount()));
-                accountRepository.save(account);
-
-                // Delete the transaction
-                transactionRepository.deleteById(transaction.getId());
-                item.setBenevolentFundTransaction(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Handle development fund transaction
-            if (item.getDevelopmentFundTransaction() != null) {
-                Transaction transaction = item.getDevelopmentFundTransaction();
-                Account account = transaction.getAccount();
-
-                // Subtract amount from account balance
-                account.setBalance(account.getBalance().subtract(item.getDevelopmentFundAmount()));
-                accountRepository.save(account);
-
-                // Delete the transaction
-                transactionRepository.deleteById(transaction.getId());
-                item.setDevelopmentFundTransaction(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Handle school fees transaction
-            if (item.getSchoolFeesTransaction() != null) {
-                Transaction transaction = item.getSchoolFeesTransaction();
-                Account account = transaction.getAccount();
-
-                // Subtract amount from account balance
-                account.setBalance(account.getBalance().subtract(item.getSchoolFeesAmount()));
-                accountRepository.save(account);
-
-                // Delete the transaction
-                transactionRepository.deleteById(transaction.getId());
-                item.setSchoolFeesTransaction(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Handle holiday fund transaction
-            if (item.getHolidayFundTransaction() != null) {
-                Transaction transaction = item.getHolidayFundTransaction();
-                Account account = transaction.getAccount();
-
-                // Subtract amount from account balance
-                account.setBalance(account.getBalance().subtract(item.getHolidayFundAmount()));
-                accountRepository.save(account);
-
-                // Delete the transaction
-                transactionRepository.deleteById(transaction.getId());
-                item.setHolidayFundTransaction(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Handle emergency fund transaction
-            if (item.getEmergencyFundTransaction() != null) {
-                Transaction transaction = item.getEmergencyFundTransaction();
-                Account account = transaction.getAccount();
-
-                // Subtract amount from account balance
-                account.setBalance(account.getBalance().subtract(item.getEmergencyFundAmount()));
-                accountRepository.save(account);
-
-                // Delete the transaction
-                transactionRepository.deleteById(transaction.getId());
-                item.setEmergencyFundTransaction(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Handle loan repayment - restore principal AND interest separately
-            if (item.getLoanRepayment() != null) {
-                LoanRepayment repayment = item.getLoanRepayment();
-                Loan loan = repayment.getLoan();
-
-                // Restore outstanding balance by adding back ONLY the principal portion
-                BigDecimal principalToRestore = repayment.getPrincipalAmount();
-                if (principalToRestore != null && principalToRestore.compareTo(BigDecimal.ZERO) > 0) {
-                    loan.setOutstandingBalance(
-                            loan.getOutstandingBalance().add(principalToRestore)
-                    );
-                }
-
-                // Restore interest collected by subtracting ONLY the interest portion
-                // Never allow negative interest - cap at zero
-                BigDecimal interestToRestore = repayment.getInterestAmount();
-                if (interestToRestore != null && interestToRestore.compareTo(BigDecimal.ZERO) > 0) {
-                    BigDecimal currentInterestCollected = loan.getInterestCollected() != null ? 
-                            loan.getInterestCollected() : BigDecimal.ZERO;
-                    BigDecimal newInterestCollected = currentInterestCollected.subtract(interestToRestore);
-                    // Never go below zero
-                    if (newInterestCollected.compareTo(BigDecimal.ZERO) < 0) {
-                        newInterestCollected = BigDecimal.ZERO;
-                    }
-                    loan.setInterestCollected(newInterestCollected);
-                }
-
-                loanRepository.save(loan);
-
-                // Delete the loan repayment record
-                loanRepaymentRepository.deleteById(repayment.getId());
-                item.setLoanRepayment(null);  // Clear FK reference
-                transactionsReversed++;
-                accountsAdjusted++;
-            }
-
-            // Save the item with all FK references cleared
-            bulkTransactionItemRepository.save(item);
-        }
-
-        Map<String, Integer> result = new HashMap<>();
-        result.put("transactionsReversed", transactionsReversed);
-        result.put("accountsAdjusted", accountsAdjusted);
-        return result;
     }
 }

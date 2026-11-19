@@ -5,6 +5,7 @@
 
 import { getApiBaseUrl } from '../config/api';
 import { nativeFetch } from '../utils/nativeHttp';
+import { isMemberPortalPath } from '../config/portal';
 
 export interface PushSubscriptionData {
   endpoint: string;
@@ -24,13 +25,14 @@ export interface PushSubscriptionResponse {
  * Handle authentication errors (401/403) by redirecting to appropriate login
  */
 const handleAuthError = (response: { status: number }): void => {
-  if (response.status === 401 || response.status === 403) {
+  // Only 401 means the session ended; 403 is just "not allowed" and must not log anyone out
+  if (response.status === 401) {
     const currentPath = window.location.pathname;
-    const isMemberPortal = currentPath.startsWith('/member');
-    
-    // Clear authentication data
+    const isMemberPortal = isMemberPortalPath(currentPath);
+
+    // Clear authentication data for the portal we are in only
     localStorage.removeItem('token');
-    localStorage.removeItem('session');
+    localStorage.removeItem(isMemberPortal ? 'member_session' : 'session');
     localStorage.removeItem('userRole');
     
     // Redirect to appropriate login page

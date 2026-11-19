@@ -375,6 +375,17 @@ public class MemberService {
         sharesAccount.setBalance(new BigDecimal("3000.00")); // Mandatory share capital for all members
         sharesAccount.setCreatedAt(LocalDateTime.now());
         accountRepository.save(sharesAccount);
+
+        // The 3,000 share capital has no transaction row, so post it to the ledger directly (once per member)
+        JournalPostingService journalPosting = JournalPostingService.get();
+        if (journalPosting != null && member.getId() != null) {
+            try {
+                journalPosting.postDirect("MEMBER_SHARES", String.valueOf(member.getId()), "SHARE_CAPITAL_ON_JOIN", member.getId(),
+                        new BigDecimal("3000.00"), java.time.LocalDate.now(), "Auto: share capital paid on joining - member " + member.getMemberNumber(), null);
+            } catch (Exception e) {
+                System.err.println("Share capital for member " + member.getId() + " not posted to the ledger: " + e.getMessage());
+            }
+        }
     }
 
     @CacheEvict(value = {"members", "memberById", "memberByNumber", "membersByStatus"}, allEntries = true)

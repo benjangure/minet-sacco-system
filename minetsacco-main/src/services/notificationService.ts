@@ -1,5 +1,6 @@
 import { getApiBaseUrl } from '../config/api';
 import { nativeFetch } from '../utils/nativeHttp';
+import { isMemberPortalPath } from '../config/portal';
 
 export interface Notification {
   id: number;
@@ -25,7 +26,7 @@ export interface Notification {
  */
 const isActiveMemberSession = (): boolean => {
   // Portal is determined by the route; falls back to which session exists
-  if (window.location.pathname.startsWith('/member')) return true;
+  if (isMemberPortalPath()) return true;
   try {
     if (localStorage.getItem('session')) return false;
     if (localStorage.getItem('member_session')) return true;
@@ -63,7 +64,7 @@ const handleAuthError = (response: { ok: boolean; status: number }) => {
   // Only treat 401 as session expiry — 403 is a permissions error, not auth failure
   if (response.status === 401) {
     const currentPath = window.location.pathname;
-    const isMemberPortal = currentPath.startsWith('/member');
+    const isMemberPortal = isMemberPortalPath(currentPath);
 
     // Don't redirect if already on a login page
     const isLoginPage = currentPath === '/login' || currentPath === '/member/login';
@@ -102,9 +103,9 @@ const handleAuthError = (response: { ok: boolean; status: number }) => {
     // Only redirect if we have a token (session expired) and not already redirecting
     if (hasToken && !isRedirecting) {
       isRedirecting = true;
+      // Clear only the portal we are in; the other portal's login must survive
       localStorage.removeItem('token');
-      localStorage.removeItem('session');
-      localStorage.removeItem('member_session');
+      localStorage.removeItem(isMemberPortal ? 'member_session' : 'session');
       localStorage.removeItem('userRole');
 
       // Redirect to appropriate login page
