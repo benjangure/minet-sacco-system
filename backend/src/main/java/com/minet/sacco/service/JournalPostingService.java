@@ -260,10 +260,14 @@ public class JournalPostingService {
 
     private void reverseEntry(String sourceType, String sourceId, String why, String historyNote) {
         List<Map<String, Object>> orig = jdbc.queryForList(
-                "SELECT id, entry_number, total_amount FROM journal_entries WHERE source_type = ? AND source_id = ? AND status = 'APPROVED' ORDER BY id LIMIT 1", sourceType, sourceId);
+                "SELECT id, entry_number, total_amount, entry_date FROM journal_entries WHERE source_type = ? AND source_id = ? AND status = 'APPROVED' ORDER BY id LIMIT 1", sourceType, sourceId);
         if (orig.isEmpty()) return;
         long oid = ((Number) orig.get(0).get("id")).longValue();
-        LocalDate date = LocalDate.now();
+        // An automatic reversal undoes the original as if it never happened, so it carries the ORIGINAL entry's date:
+        // a trial balance as at any earlier date then shows the pair cancelling out instead of a stray one-sided amount.
+        // Only if that date is in a closed period does it fall on the first open day.
+        Object od = orig.get(0).get("entry_date");
+        LocalDate date = od instanceof java.sql.Date ? ((java.sql.Date) od).toLocalDate() : LocalDate.now();
         LocalDate locked = lockedThrough();
         if (locked != null && !date.isAfter(locked)) date = locked.plusDays(1);
         jdbc.update("INSERT INTO journal_entries (entry_date, description, reference, source_type, source_id, status, total_amount, reverses_entry_id, created_by, created_at, approved_at) " +

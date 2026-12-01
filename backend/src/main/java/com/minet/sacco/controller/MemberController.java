@@ -390,16 +390,9 @@ public class MemberController {
             @PathVariable Long memberId,
             @RequestBody com.minet.sacco.dto.MemberExitRequest exitRequest,
             Authentication authentication) {
-        try {
-            String username = authentication.getName();
-            User currentUser = userService.getUserByUsername(username)
-                    .orElseThrow(() -> new RuntimeException("User not found"));
-            
-            Member exitedMember = memberService.exitMember(memberId, exitRequest, currentUser.getId());
-            return ResponseEntity.ok(ApiResponse.success("Member marked as exited successfully", exitedMember));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+        // Retired: it marked a member exited without settling loans or paying out. Exits go through Member Exit.
+        return ResponseEntity.badRequest().body(ApiResponse.error(
+                "Use the Member Exit page: it settles the loan and exit fee and pays out the member."));
     }
 
     /**

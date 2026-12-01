@@ -66,6 +66,8 @@ export default function GLJournal() {
   // reports
   const [asAt, setAsAt] = useState(today());
   const [trial, setTrial] = useState<any | null>(null);
+  const [trialFrom, setTrialFrom] = useState("");
+  const [hideIdle, setHideIdle] = useState(true);
   const [ledgerAccount, setLedgerAccount] = useState("");
   const [ledgerMember, setLedgerMember] = useState("");
   const [ledgerFrom, setLedgerFrom] = useState("");
@@ -318,7 +320,7 @@ export default function GLJournal() {
   }
 
   async function loadTrial() {
-    try { setTrial(await call(`/trial-balance?asAt=${asAt}`)); } catch (e: any) { toast({ title: "Error", description: e.message, variant: "destructive" }); }
+    try { setTrial(await call(`/trial-balance?asAt=${asAt}${trialFrom ? `&from=${trialFrom}` : ""}`)); } catch (e: any) { toast({ title: "Error", description: e.message, variant: "destructive" }); }
   }
   async function loadLedger() {
     try {
@@ -483,10 +485,24 @@ export default function GLJournal() {
         {/* ------------------------------------------------ TRIAL BALANCE */}
         <TabsContent value="trial" className="space-y-3">
           <Card><CardContent className="pt-4 flex flex-wrap gap-3 items-end">
-            <div><Label>As at</Label><Input type="date" value={asAt} onChange={(e) => setAsAt(e.target.value)} /></div>
+            <div><Label>Month</Label><Input type="month" onChange={(e) => {
+              const v = e.target.value; if (!v) return;
+              const [y, m] = v.split("-").map(Number);
+              const last = new Date(y, m, 0).getDate();
+              setTrialFrom(`${v}-01`); setAsAt(`${v}-${String(last).padStart(2, "0")}`);
+            }} /></div>
+            <div><Label>From (optional)</Label><Input type="date" value={trialFrom} onChange={(e) => setTrialFrom(e.target.value)} /></div>
+            <div><Label>{trialFrom ? "To" : "As at"}</Label><Input type="date" value={asAt} onChange={(e) => setAsAt(e.target.value)} /></div>
+            {trialFrom && <Button variant="ghost" onClick={() => setTrialFrom("")}>Clear period</Button>}
+            {trialFrom && (
+              <label className="flex items-center gap-2 text-sm pb-2">
+                <input type="checkbox" checked={hideIdle} onChange={(e) => setHideIdle(e.target.checked)} />
+                Hide accounts with no movement in the period
+              </label>
+            )}
             <Button onClick={loadTrial}>Show</Button>
-            <Button variant="outline" onClick={() => download("trial-balance", { asAt }, "xlsx")}><Download className="h-4 w-4 mr-1" />Excel</Button>
-            <Button variant="outline" onClick={() => download("trial-balance", { asAt }, "csv")}><Download className="h-4 w-4 mr-1" />CSV</Button>
+            <Button variant="outline" onClick={() => download("trial-balance", trialFrom ? { asAt, from: trialFrom } : { asAt }, "xlsx")}><Download className="h-4 w-4 mr-1" />Excel</Button>
+            <Button variant="outline" onClick={() => download("trial-balance", trialFrom ? { asAt, from: trialFrom } : { asAt }, "csv")}><Download className="h-4 w-4 mr-1" />CSV</Button>
           </CardContent></Card>
           {trial && (
             <Card><CardContent className="pt-4 overflow-x-auto space-y-3">
@@ -494,16 +510,43 @@ export default function GLJournal() {
                 {trial.balanced ? "Balanced: total debits equal total credits." : `OUT OF BALANCE by KES ${fmt(trial.difference)}. Contact support.`}
               </div>
               <Table>
-                <TableHeader><TableRow><TableHead>Code</TableHead><TableHead>Account</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Debit</TableHead><TableHead className="text-right">Credit</TableHead></TableRow></TableHeader>
+                {trial.from ? (
+                  <TableHeader>
+                    <TableRow><TableHead colSpan={3}>{trial.from} to {trial.asAt}</TableHead><TableHead colSpan={2} className="text-center">Opening</TableHead><TableHead colSpan={2} className="text-center">Period movement</TableHead><TableHead colSpan={2} className="text-center">Closing</TableHead></TableRow>
+                    <TableRow><TableHead>Code</TableHead><TableHead>Account</TableHead><TableHead>Type</TableHead>
+                      <TableHead className="text-right">Debit</TableHead><TableHead className="text-right">Credit</TableHead>
+                      <TableHead className="text-right">Debit</TableHead><TableHead className="text-right">Credit</TableHead>
+                      <TableHead className="text-right">Debit</TableHead><TableHead className="text-right">Credit</TableHead></TableRow>
+                  </TableHeader>
+                ) : (
+                  <TableHeader><TableRow><TableHead>Code</TableHead><TableHead>Account</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Debit</TableHead><TableHead className="text-right">Credit</TableHead></TableRow></TableHeader>
+                )}
                 <TableBody>
-                  {trial.rows.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-6">No approved postings yet.</TableCell></TableRow>}
-                  {trial.rows.map((r: any) => (
+                  {(trial.from && hideIdle ? trial.rows.filter((r: any) => Number(r.period_debit) || Number(r.period_credit)) : trial.rows).length === 0 && <TableRow><TableCell colSpan={trial.from ? 9 : 5} className="text-center text-muted-foreground py-6">No approved postings {trial.from ? "in this period" : "yet"}.</TableCell></TableRow>}
+                  {(trial.from && hideIdle ? trial.rows.filter((r: any) => Number(r.period_debit) || Number(r.period_credit)) : trial.rows).map((r: any) => (
                     <TableRow key={r.id}><TableCell>{r.code}</TableCell><TableCell>{r.name}</TableCell><TableCell>{r.account_type}</TableCell>
+                      {trial.from && (<>
+                        <TableCell className="text-right">{Number(r.opening_debit) ? fmt(r.opening_debit) : ""}</TableCell>
+                        <TableCell className="text-right">{Number(r.opening_credit) ? fmt(r.opening_credit) : ""}</TableCell>
+                        <TableCell className="text-right">{Number(r.period_debit) ? fmt(r.period_debit) : ""}</TableCell>
+                        <TableCell className="text-right">{Number(r.period_credit) ? fmt(r.period_credit) : ""}</TableCell>
+                      </>)}
                       <TableCell className="text-right">{Number(r.debit_balance) ? fmt(r.debit_balance) : ""}</TableCell>
                       <TableCell className="text-right">{Number(r.credit_balance) ? fmt(r.credit_balance) : ""}</TableCell></TableRow>
                   ))}
-                  <TableRow className="font-bold"><TableCell colSpan={3}>TOTAL</TableCell>
-                    <TableCell className="text-right">{fmt(trial.totalDebit)}</TableCell><TableCell className="text-right">{fmt(trial.totalCredit)}</TableCell></TableRow>
+                  {(() => {
+                    const hidden = trial.from && hideIdle;
+                    const vis = hidden ? trial.rows.filter((r: any) => Number(r.period_debit) || Number(r.period_credit)) : trial.rows;
+                    const s = (k: string) => vis.reduce((t: number, r: any) => t + Number(r[k] || 0), 0);
+                    return (
+                      <TableRow className="font-bold"><TableCell colSpan={3}>TOTAL</TableCell>
+                        {trial.from && (<>
+                          <TableCell className="text-right">{fmt(hidden ? s("opening_debit") : trial.openingDebit)}</TableCell><TableCell className="text-right">{fmt(hidden ? s("opening_credit") : trial.openingCredit)}</TableCell>
+                          <TableCell className="text-right">{fmt(trial.periodDebit)}</TableCell><TableCell className="text-right">{fmt(trial.periodCredit)}</TableCell>
+                        </>)}
+                        <TableCell className="text-right">{fmt(hidden ? s("debit_balance") : trial.totalDebit)}</TableCell><TableCell className="text-right">{fmt(hidden ? s("credit_balance") : trial.totalCredit)}</TableCell></TableRow>
+                    );
+                  })()}
                 </TableBody>
               </Table>
             </CardContent></Card>

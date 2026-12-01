@@ -40,7 +40,61 @@ public class MemberExit {
     private BigDecimal remainingPayout;
 
     @Column(name = "shares_refund")
-    private BigDecimal sharesRefund = new BigDecimal("3000.00");
+    private BigDecimal sharesRefund = BigDecimal.ZERO;
+
+    @Column(name = "exit_type", length = 40)
+    private String exitType; // STAYS_AT_MINET or LEAVES_MINET
+
+    @Column(name = "fee_rate")
+    private BigDecimal feeRate;
+
+    @Column(name = "exit_fee")
+    private BigDecimal exitFee;
+
+    @Column(name = "deposit_required")
+    private BigDecimal depositRequired;
+
+    @Column(name = "deposit_received")
+    private BigDecimal depositReceived;
+
+    @Column(name = "other_refund")
+    private BigDecimal otherRefund;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "settlement_snapshot", columnDefinition = "LONGTEXT")
+    private String settlementSnapshot;
+
+    @ManyToOne
+    @JoinColumn(name = "reverted_by")
+    private User revertedBy;
+
+    @Column(name = "reverted_at")
+    private LocalDateTime revertedAt;
+
+    @Column(name = "revert_reason", columnDefinition = "TEXT")
+    private String revertReason;
+
+    public String getSettlementSnapshot() { return settlementSnapshot; }
+    public void setSettlementSnapshot(String settlementSnapshot) { this.settlementSnapshot = settlementSnapshot; }
+    public User getRevertedBy() { return revertedBy; }
+    public void setRevertedBy(User revertedBy) { this.revertedBy = revertedBy; }
+    public LocalDateTime getRevertedAt() { return revertedAt; }
+    public void setRevertedAt(LocalDateTime revertedAt) { this.revertedAt = revertedAt; }
+    public String getRevertReason() { return revertReason; }
+    public void setRevertReason(String revertReason) { this.revertReason = revertReason; }
+
+    public String getExitType() { return exitType; }
+    public void setExitType(String exitType) { this.exitType = exitType; }
+    public BigDecimal getFeeRate() { return feeRate; }
+    public void setFeeRate(BigDecimal feeRate) { this.feeRate = feeRate; }
+    public BigDecimal getExitFee() { return exitFee; }
+    public void setExitFee(BigDecimal exitFee) { this.exitFee = exitFee; }
+    public BigDecimal getDepositRequired() { return depositRequired; }
+    public void setDepositRequired(BigDecimal depositRequired) { this.depositRequired = depositRequired; }
+    public BigDecimal getDepositReceived() { return depositReceived; }
+    public void setDepositReceived(BigDecimal depositReceived) { this.depositReceived = depositReceived; }
+    public BigDecimal getOtherRefund() { return otherRefund; }
+    public void setOtherRefund(BigDecimal otherRefund) { this.otherRefund = otherRefund; }
 
     @Column(name = "total_payout")
     private BigDecimal totalPayout;

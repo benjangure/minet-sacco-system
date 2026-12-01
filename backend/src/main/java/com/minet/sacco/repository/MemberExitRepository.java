@@ -11,6 +11,7 @@ import java.util.Optional;
 public interface MemberExitRepository extends JpaRepository<MemberExit, Long> {
     Optional<MemberExit> findByMemberId(Long memberId);
     Optional<MemberExit> findByMemberIdAndStatus(Long memberId, String status);
+    Optional<MemberExit> findFirstByMemberIdAndStatus(Long memberId, String status);
     List<MemberExit> findByApprovedByIsNull();
     List<MemberExit> findByApprovedByIsNotNull();
 }

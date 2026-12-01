@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { nativeFetch } from '@/utils/nativeHttp';
 import { formatCurrency, formatName } from "@/lib/utils";
@@ -93,14 +94,7 @@ const Members = () => {
   const [credentialModalOpen, setCredentialModalOpen] = useState(false);
   const [memberCredential, setMemberCredential] = useState<MemberCreationResponseDTO | null>(null);
   
-  // Exit member state
-  const [exitDialog, setExitDialog] = useState<Member | null>(null);
-  const [exitReason, setExitReason] = useState("");
-  const [exitNotes, setExitNotes] = useState("");
-  const [exitDate, setExitDate] = useState(new Date().toISOString().split('T')[0]);
-  const [exitImpact, setExitImpact] = useState<any>(null);
-  const [exitLoading, setExitLoading] = useState(false);
-  
+  const navigate = useNavigate();
   const { toast } = useToast();
   const { session, role } = useAuth();
   const { refreshKey } = useRefresh();
@@ -849,173 +843,6 @@ const Members = () => {
         </DialogContent>
       </Dialog>
 
-      {/* Exit Member Dialog */}
-      <Dialog open={!!exitDialog} onOpenChange={() => { setExitDialog(null); setExitReason(""); setExitNotes(""); setExitImpact(null); }}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Mark Member as Exited</DialogTitle>
-          </DialogHeader>
-          {exitDialog && (
-            <div className="space-y-4">
-              <Alert>
-                <AlertCircle className="h-4 w-4" />
-                <AlertDescription>
-                  You are about to mark <strong>{exitDialog.firstName} {exitDialog.lastName}</strong> ({exitDialog.employeeId}) as EXITED from the SACCO.
-                </AlertDescription>
-              </Alert>
-
-              <div className="space-y-3">
-                <div className="space-y-2">
-                  <Label>Exit Reason *</Label>
-                  <Select value={exitReason} onValueChange={setExitReason}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select exit reason" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="RESIGNED">Resigned</SelectItem>
-                      <SelectItem value="RETIRED">Retired</SelectItem>
-                      <SelectItem value="TERMINATED">Terminated</SelectItem>
-                      <SelectItem value="DECEASED">Deceased</SelectItem>
-                      <SelectItem value="OTHER">Other</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Exit Date *</Label>
-                  <Input
-                    type="date"
-                    value={exitDate}
-                    onChange={(e) => setExitDate(e.target.value)}
-                    max={new Date().toISOString().split('T')[0]}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Additional Notes</Label>
-                  <Textarea
-                    value={exitNotes}
-                    onChange={(e) => setExitNotes(e.target.value)}
-                    placeholder="Any additional notes about the exit..."
-                    rows={3}
-                  />
-                </div>
-              </div>
-
-              {exitImpact && exitImpact.totalLoansAsGuarantor > 0 && (
-                <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 space-y-3">
-                  <div className="font-semibold text-yellow-900">⚠️ Impact Analysis</div>
-                  <p className="text-sm text-yellow-800">
-                    This member is currently a PRIMARY guarantor for <strong>{exitImpact.totalLoansAsGuarantor} loan(s)</strong> totaling <strong>{formatCurrency(exitImpact.totalGuaranteeAmount)}</strong>
-                  </p>
-                  
-                  {exitImpact.loansAsGuarantor && exitImpact.loansAsGuarantor.length > 0 && (
-                    <div className="space-y-2">
-                      <p className="text-xs font-medium text-yellow-900">Affected Loans:</p>
-                      {exitImpact.loansAsGuarantor.map((loan: any, idx: number) => (
-                        <div key={idx} className="bg-white rounded p-2 text-sm">
-                          <div className="flex items-start justify-between">
-                            <div>
-                              <p className="font-medium">Loan #{loan.loanNumber} - {loan.borrowerName}</p>
-                              <p className="text-xs text-gray-600">Guarantee Amount: {formatCurrency(loan.guaranteeAmount)}</p>
-                            </div>
-                            <div className="text-right">
-                              {loan.hasNok ? (
-                                <div className="text-green-600 text-xs">
-                                  ✓ NOK Available<br/>
-                                  <span className="text-gray-600">{loan.nokName}</span>
-                                </div>
-                              ) : (
-                                <div className="text-red-600 text-xs font-semibold">
-                                  ⚠️ NO NOK
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {exitImpact.allLoansHaveNok ? (
-                    <Alert className="bg-green-50 border-green-200">
-                      <AlertDescription className="text-green-800">
-                        ✓ All loans have Next of Kin guarantors. They will automatically be promoted to primary guarantors.
-                      </AlertDescription>
-                    </Alert>
-                  ) : (
-                    <Alert variant="destructive">
-                      <AlertCircle className="h-4 w-4" />
-                      <AlertDescription>
-                        ⚠️ {exitImpact.loansWithoutNok} loan(s) do NOT have backup guarantors. Borrowers will need to find replacement guarantors.
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <Button
-                  variant="destructive"
-                  onClick={async () => {
-                    if (!exitReason) {
-                      toast({ title: "Error", description: "Exit reason is required", variant: "destructive" });
-                      return;
-                    }
-                    if (!exitDate) {
-                      toast({ title: "Error", description: "Exit date is required", variant: "destructive" });
-                      return;
-                    }
-
-                    setExitLoading(true);
-                    try {
-                      const response = await nativeFetch(`${API_BASE_URL}/members/${exitDialog.id}/exit`, {
-                        method: "POST",
-                        headers: {
-                          "Content-Type": "application/json",
-                          "Authorization": `Bearer ${session?.token}`
-                        },
-                        body: JSON.stringify({
-                          exitReason,
-                          exitDate: new Date(exitDate).toISOString(),
-                          exitNotes
-                        })
-                      });
-
-                      if (response.ok) {
-                        toast({ title: "Success", description: "Member marked as exited and guarantors replaced" });
-                        setExitDialog(null);
-                        setExitReason("");
-                        setExitNotes("");
-                        setExitImpact(null);
-                        // Clear any filters and refresh
-                        setStatusFilter("all");
-                        setSearch("");
-                        fetchMembers();
-                      } else {
-                        const error = await response.json();
-                        toast({ title: "Error", description: error.message || "Failed to exit member", variant: "destructive" });
-                      }
-                    } catch (error) {
-                      toast({ title: "Error", description: "Failed to exit member", variant: "destructive" });
-                    } finally {
-                      setExitLoading(false);
-                    }
-                  }}
-                  disabled={exitLoading}
-                  className="flex-1"
-                >
-                  {exitLoading ? "Processing..." : "Confirm Exit & Replace Guarantors"}
-                </Button>
-                <Button variant="outline" onClick={() => { setExitDialog(null); setExitReason(""); setExitNotes(""); setExitImpact(null); }} className="flex-1">
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
       {/* Member Details Dialog */}
       <Dialog open={!!viewMember} onOpenChange={() => setViewMember(null)}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -1141,27 +968,9 @@ const Members = () => {
                         <Button 
                           variant="ghost" 
                           size="icon" 
-                          onClick={async () => {
-                            setExitDialog(member);
-                            setExitDate(new Date().toISOString().split('T')[0]);
-                            setExitReason("");
-                            setExitNotes("");
-                            setExitImpact(null);
-                            // Fetch impact analysis
-                            try {
-                              const response = await nativeFetch(`${API_BASE_URL}/members/${member.id}/exit-impact`, {
-                                headers: { "Authorization": `Bearer ${session?.token}` }
-                              });
-                              if (response.ok) {
-                                const data = await response.json();
-                                setExitImpact(data.data);
-                              }
-                            } catch (err) {
-                              console.error("Failed to fetch exit impact", err);
-                            }
-                          }} 
+                          onClick={() => navigate(`/admin/member-exit?member=${encodeURIComponent(member.memberNumber || "")}`)}
                           className="text-orange-600" 
-                          title="Mark as Exited"
+                          title="Exit member"
                         >
                           <UserX className="h-4 w-4" />
                         </Button>

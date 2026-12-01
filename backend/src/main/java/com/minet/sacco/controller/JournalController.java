@@ -215,8 +215,9 @@ public class JournalController {
     @GetMapping("/trial-balance")
     @PreAuthorize(VIEW)
     public ResponseEntity<ApiResponse<Map<String, Object>>> trialBalance(
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asAt) {
-        return ok("Trial balance", journal.trialBalance(asAt));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asAt,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from) {
+        try { return ok("Trial balance", journal.trialBalance(from, asAt)); } catch (Exception e) { return fail(e); }
     }
 
     /** type = register | ledger | member | trial-balance ; format = xlsx | csv */
@@ -260,13 +261,23 @@ public class JournalController {
                             r.get("account_code"), r.get("account_name"), r.get("debit"), r.get("credit"), r.get("narration")));
             }
             case "trial-balance" -> {
-                Map<String, Object> t = journal.trialBalance(asAt);
-                title = "Trial Balance as at " + t.get("asAt");
-                headers = List.of("Code", "Account", "Type", "Debit", "Credit");
-                for (Map<String, Object> r : (List<Map<String, Object>>) t.get("rows"))
-                    rows.add(Arrays.asList(r.get("code"), r.get("name"), r.get("account_type"), r.get("debit_balance"), r.get("credit_balance")));
-                rows.add(Arrays.asList("", "TOTAL", "", t.get("totalDebit"), t.get("totalCredit")));
-                rows.add(Arrays.asList("", Boolean.TRUE.equals(t.get("balanced")) ? "BALANCED" : "OUT OF BALANCE by " + t.get("difference"), "", null, null));
+                Map<String, Object> t = journal.trialBalance(from, asAt);
+                if (from != null) {
+                    title = "Trial Balance " + from + " to " + t.get("asAt");
+                    headers = List.of("Code", "Account", "Type", "Opening Dr", "Opening Cr", "Period Dr", "Period Cr", "Closing Dr", "Closing Cr");
+                    for (Map<String, Object> r : (List<Map<String, Object>>) t.get("rows"))
+                        rows.add(Arrays.asList(r.get("code"), r.get("name"), r.get("account_type"), r.get("opening_debit"), r.get("opening_credit"),
+                                r.get("period_debit"), r.get("period_credit"), r.get("debit_balance"), r.get("credit_balance")));
+                    rows.add(Arrays.asList("", "TOTAL", "", t.get("openingDebit"), t.get("openingCredit"), t.get("periodDebit"), t.get("periodCredit"), t.get("totalDebit"), t.get("totalCredit")));
+                    rows.add(Arrays.asList("", Boolean.TRUE.equals(t.get("balanced")) ? "BALANCED" : "OUT OF BALANCE by " + t.get("difference"), "", null, null, null, null, null, null));
+                } else {
+                    title = "Trial Balance as at " + t.get("asAt");
+                    headers = List.of("Code", "Account", "Type", "Debit", "Credit");
+                    for (Map<String, Object> r : (List<Map<String, Object>>) t.get("rows"))
+                        rows.add(Arrays.asList(r.get("code"), r.get("name"), r.get("account_type"), r.get("debit_balance"), r.get("credit_balance")));
+                    rows.add(Arrays.asList("", "TOTAL", "", t.get("totalDebit"), t.get("totalCredit")));
+                    rows.add(Arrays.asList("", Boolean.TRUE.equals(t.get("balanced")) ? "BALANCED" : "OUT OF BALANCE by " + t.get("difference"), "", null, null));
+                }
             }
             case "balance-sheet" -> {
                 Map<String, Object> b = journal.balanceSheet(asAt);

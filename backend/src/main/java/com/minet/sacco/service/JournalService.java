@@ -433,20 +433,52 @@ public class JournalService {
 
     /** Trial balance of approved postings as at a date. total debits must equal total credits; the result says so explicitly. */
     public Map<String, Object> trialBalance(LocalDate asAt) {
-        LocalDate date = asAt == null ? LocalDate.now() : asAt;
+        return trialBalance(null, asAt);
+    }
+
+    /**
+     * Trial balance. With no {@code from} it is cumulative to {@code to} (as at). With a {@code from} it is a period report:
+     * each account shows its opening balance (everything before {@code from}), the debits and credits posted in the period,
+     * and the closing balance at {@code to}. The closing columns are the same debit_balance / credit_balance as the as-at report.
+     */
+    public Map<String, Object> trialBalance(LocalDate from, LocalDate to) {
+        LocalDate date = to == null ? LocalDate.now() : to;
+        if (from != null && from.isAfter(date)) throw new JournalException("The 'from' date must not be after the 'to' date.");
+        Date fromSql = Date.valueOf(from == null ? LocalDate.of(1900, 1, 1) : from);
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT a.id, a.code, a.name, a.account_type, COALESCE(SUM(l.debit),0) AS debit_total, COALESCE(SUM(l.credit),0) AS credit_total " +
+                "SELECT a.id, a.code, a.name, a.account_type, COALESCE(SUM(l.debit),0) AS debit_total, COALESCE(SUM(l.credit),0) AS credit_total, " +
+                        "COALESCE(SUM(CASE WHEN e.entry_date < ? THEN l.debit ELSE 0 END),0) AS open_debit, " +
+                        "COALESCE(SUM(CASE WHEN e.entry_date < ? THEN l.credit ELSE 0 END),0) AS open_credit " +
                         "FROM gl_accounts a JOIN journal_lines l ON l.gl_account_id = a.id JOIN journal_entries e ON e.id = l.journal_entry_id " +
-                        "WHERE e.status IN ('APPROVED','REVERSED') AND e.entry_date <= ? GROUP BY a.id, a.code, a.name, a.account_type ORDER BY a.display_order, a.code",
-                Date.valueOf(date));
-        BigDecimal dr = BigDecimal.ZERO, cr = BigDecimal.ZERO;
+                        "WHERE e.status IN ('APPROVED','REVERSED') AND e.entry_date <= ? " +
+                        // an entry and its reversal posted on the same date cancel out exactly; leave both out so they do not inflate the period movement
+                        "AND NOT (e.status = 'REVERSED' AND EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_entry_id = e.id AND r.entry_date = e.entry_date AND r.status IN ('APPROVED','REVERSED'))) " +
+                        "AND NOT (e.reverses_entry_id IS NOT NULL AND EXISTS (SELECT 1 FROM journal_entries o WHERE o.id = e.reverses_entry_id AND o.entry_date = e.entry_date AND o.status IN ('APPROVED','REVERSED'))) " +
+                        "GROUP BY a.id, a.code, a.name, a.account_type ORDER BY a.display_order, a.code",
+                fromSql, fromSql, Date.valueOf(date));
+        BigDecimal dr = BigDecimal.ZERO, cr = BigDecimal.ZERO, odr = BigDecimal.ZERO, ocr = BigDecimal.ZERO, pdr = BigDecimal.ZERO, pcr = BigDecimal.ZERO;
         for (Map<String, Object> r : rows) {
-            BigDecimal net = ((BigDecimal) r.get("debit_total")).subtract((BigDecimal) r.get("credit_total"));
+            BigDecimal totD = (BigDecimal) r.get("debit_total"), totC = (BigDecimal) r.get("credit_total");
+            BigDecimal opD = (BigDecimal) r.get("open_debit"), opC = (BigDecimal) r.get("open_credit");
+            BigDecimal net = totD.subtract(totC);
             BigDecimal d = net.signum() > 0 ? net : BigDecimal.ZERO, c = net.signum() < 0 ? net.negate() : BigDecimal.ZERO;
             r.put("debit_balance", d); r.put("credit_balance", c);
             dr = dr.add(d); cr = cr.add(c);
+            BigDecimal oNet = opD.subtract(opC);
+            BigDecimal od = oNet.signum() > 0 ? oNet : BigDecimal.ZERO, oc = oNet.signum() < 0 ? oNet.negate() : BigDecimal.ZERO;
+            r.put("opening_debit", od); r.put("opening_credit", oc);
+            odr = odr.add(od); ocr = ocr.add(oc);
+            BigDecimal pD = totD.subtract(opD), pC = totC.subtract(opC);
+            r.put("period_debit", pD); r.put("period_credit", pC);
+            pdr = pdr.add(pD); pcr = pcr.add(pC);
         }
+        // a period report keeps accounts that were touched in the period or carry a balance; drop accounts with nothing at all
+        if (from != null) rows.removeIf(r -> ((BigDecimal) r.get("period_debit")).signum() == 0 && ((BigDecimal) r.get("period_credit")).signum() == 0
+                && ((BigDecimal) r.get("debit_balance")).signum() == 0 && ((BigDecimal) r.get("credit_balance")).signum() == 0);
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("from", from == null ? "" : from.toString());
+        out.put("openingDebit", odr); out.put("openingCredit", ocr);
+        out.put("periodDebit", pdr); out.put("periodCredit", pcr);
         out.put("asAt", date.toString());
         out.put("rows", rows);
         out.put("totalDebit", dr);

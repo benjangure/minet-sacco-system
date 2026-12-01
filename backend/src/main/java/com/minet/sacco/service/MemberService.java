@@ -34,6 +34,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MemberService {
 
     @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @Autowired
     private MemberRepository memberRepository;
 
     @Autowired
@@ -580,6 +583,15 @@ public class MemberService {
         if (!outstandingLoans.isEmpty()) {
             throw new RuntimeException("Member has " + outstandingLoans.size() + " outstanding loans. Loans must be cleared before reactivation.");
         }
+
+        // an exit that moved money must be undone from the Member Exit page, which restores the balances too
+        Integer settled = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM member_exits WHERE member_id = ? AND status = 'APPROVED' AND exit_fee IS NOT NULL", Integer.class, memberId);
+        if (settled != null && settled > 0) {
+            throw new RuntimeException("This member's exit moved money. Use Revert on the Member Exit page instead.");
+        }
+        // an older status-only exit: mark it reversed so the member can log in again
+        jdbcTemplate.update("UPDATE member_exits SET status = 'REVERSED' WHERE member_id = ? AND status = 'APPROVED'", memberId);
 
         // Reactivate the member
         member.setStatus(Member.Status.ACTIVE);

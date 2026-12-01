@@ -1,544 +1,527 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRefresh } from '@/contexts/RefreshContext';
 import { formatCurrency } from '@/lib/utils';
 import { AlertCircle, CheckCircle, Loader, LogOut, CheckCheck } from 'lucide-react';
 import api from '../config/api';
+import PastExits from '@/components/PastExits';
 import { useAuth } from '../contexts/AuthContext';
+
+type ExitType = 'STAYS_AT_MINET' | 'LEAVES_MINET';
+
+interface Person { firstName?: string; lastName?: string; username?: string }
 
 interface ExitRecord {
   id: number;
-  member: { id: number; employeeId: string; firstName: string; lastName: string };
+  member: { id: number; memberNumber?: string; employeeId?: string; firstName: string; lastName: string };
   exitReason: string;
-  savingsBalance: number;
+  exitType?: ExitType;
+  feeRate?: number;
+  exitFee?: number;
   outstandingLoan: number;
-  loanDeduction: number;
-  remainingPayout: number;
-  sharesRefund: number;
+  depositReceived?: number;
   totalPayout: number;
-  approvedBy?: { firstName: string; lastName: string };
+  approvedBy?: Person;
   approvedAt?: string;
-  initiatedBy?: { firstName: string; lastName: string };
+  exitDate?: string;
+  initiatedBy?: Person;
   status?: string;
-  createdAt: string;
+  revertedBy?: Person;
+  revertedAt?: string;
+  revertReason?: string;
 }
 
 interface ExitSummary {
   memberId: number;
+  memberNumber: string;
   memberName: string;
+  feeRate: number;
   savingsBalance: number;
-  outstandingLoan: number;
-  loanDeduction: number;
-  remainingPayout: number;
+  sharesKept: number;
   sharesRefund: number;
+  otherFunds: number;
+  outstandingLoan: number;
+  exitFee: number;
+  loanAndFee: number;
+  depositRequired: number;
+  savingsRefund: number;
   totalPayout: number;
-  isActiveGuarantor: boolean;
   activeGuarantorCount: number;
+  guaranteesWithoutBackup: number;
+  defaultedLoans: number;
+}
+
+const TYPE_LABEL: Record<ExitType, string> = {
+  STAYS_AT_MINET: 'Leaving the SACCO, staying at Minet',
+  LEAVES_MINET: 'Leaving the SACCO and Minet',
+};
+
+const personName = (p?: Person) => (p ? [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username || '-' : '-');
+
+const field = 'w-full px-3 py-2 border border-gray-300 rounded-lg';
+
+function SummaryBox({ s }: { s: ExitSummary }) {
+  const row = (label: string, value: number, bold = false) => (
+    <div className={`flex justify-between gap-3 ${bold ? 'font-bold' : ''}`}>
+      <span className="text-gray-600">{label}</span>
+      <span>{formatCurrency(value)}</span>
+    </div>
+  );
+  return (
+    <div className="p-4 bg-gray-50 rounded-lg border border-gray-200 text-sm space-y-1">
+      <h3 className="font-semibold mb-2">{s.memberName} ({s.memberNumber})</h3>
+      {row('Savings', s.savingsBalance)}
+      {row('Outstanding loan', s.outstandingLoan)}
+      {row(`Exit fee (${Number(s.feeRate)}% of the loan, goes to loan interest)`, s.exitFee)}
+      {row('Loan + fee, taken from savings', s.loanAndFee, true)}
+      {row('Member must first deposit', s.depositRequired, true)}
+      <div className="border-t my-2" />
+      {row('Savings left to pay back', s.savingsRefund)}
+      {row('Joining shares kept by the SACCO (not refundable)', s.sharesKept)}
+      {Number(s.sharesRefund) > 0 && row('Shares above the joining amount, to pay back', s.sharesRefund)}
+      {Number(s.otherFunds) > 0 && row('Other funds to pay back', s.otherFunds)}
+      {row('Total paid to member', s.totalPayout, true)}
+      {s.defaultedLoans > 0 && <p className="pt-2 text-red-700">This member has a defaulted loan. Settle it before approving the exit.</p>}
+      {s.activeGuarantorCount > 0 && (
+        <p className="pt-2 text-orange-700">
+          Guarantees {s.activeGuarantorCount} loan(s) of other members.
+          {s.guaranteesWithoutBackup > 0
+            ? ` ${s.guaranteesWithoutBackup} have no backup guarantor. You can still approve; replacing the guarantor is optional and can be done later.`
+            : ' Backup guarantors will take over on approval.'}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default function MemberExit() {
   const { role } = useAuth();
   const { refreshKey } = useRefresh();
-  const [pendingExits, setPendingExits] = useState<ExitRecord[]>([]);
-  const [approvedExits, setApprovedExits] = useState<ExitRecord[]>([]);
-  const [allExits, setAllExits] = useState<ExitRecord[]>([]);
+  const [params] = useSearchParams();
+  const r = (role || '').toUpperCase();
+  const isTreasurer = r === 'TREASURER';
+  const canInitiate = ['TREASURER', 'ADMIN', 'CREDIT_COMMITTEE'].includes(r);
+  const canApprove = r === 'TREASURER' || r === 'ADMIN';
+
+  const [exits, setExits] = useState<ExitRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [showInitiateForm, setShowInitiateForm] = useState(false);
-  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
-  const [memberId, setMemberId] = useState('');
+
+  const [rates, setRates] = useState({ staysAtMinet: '5', leavesMinet: '1' });
+
+  const [memberNumber, setMemberNumber] = useState(params.get('member') || '');
+  const [exitType, setExitType] = useState<ExitType>('STAYS_AT_MINET');
+  const [feeRate, setFeeRate] = useState(''); // blank = standard rate
   const [exitReason, setExitReason] = useState('');
-  const [exitSummary, setExitSummary] = useState<ExitSummary | null>(null);
+  const [summary, setSummary] = useState<ExitSummary | null>(null);
 
-  // Check permissions
-  const canManageExits = role && ['credit_committee', 'treasurer'].includes(role.toLowerCase());
-  const canInitiate = role && role.toLowerCase() === 'credit_committee';
-  const canApprove = role && role.toLowerCase() === 'treasurer';
+  const [editing, setEditing] = useState<{ exit: ExitRecord; exitType: ExitType; feeRate: string } | null>(null);
+  const [approving, setApproving] = useState<{ exit: ExitRecord; summary: ExitSummary; deposit: string; reference: string; notes: string; error?: string } | null>(null);
 
-  useEffect(() => {
-    fetchExits();
-    fetchAllExits();
-  }, [refreshKey]);
+  const [reverting, setReverting] = useState<{ exit: ExitRecord; reason: string } | null>(null);
 
-  const fetchExits = async () => {
+  const fail = (err: any, fallback: string) => {
+    setSuccess('');
+    setError(err?.response?.data?.message || fallback);
+  };
+  const done = (message: string) => {
+    setError('');
+    setSuccess(message);
+  };
+
+  const load = async () => {
     try {
-      const [pendingRes, approvedRes] = await Promise.all([
-        api.get('/members/exits/pending'),
-        api.get('/members/exits/approved'),
-      ]);
-
-      if (pendingRes.data.success) setPendingExits(pendingRes.data.data);
-      if (approvedRes.data.success) setApprovedExits(approvedRes.data.data);
-    } catch (err: any) {
-      setError('Failed to load exits');
+      const [all, rateRes] = await Promise.all([api.get('/members/exits/all'), api.get('/members/exits/fee-rates')]);
+      if (all.data.success) setExits(all.data.data);
+      if (rateRes.data.success) {
+        setRates({ staysAtMinet: String(rateRes.data.data.staysAtMinet), leavesMinet: String(rateRes.data.data.leavesMinet) });
+      }
+    } catch (err) {
+      fail(err, 'Failed to load member exits');
     } finally {
       setLoading(false);
     }
   };
 
-  const fetchAllExits = async () => {
+  useEffect(() => { load(); }, [refreshKey]);
+
+  const run = async (action: () => Promise<void>, fallback: string) => {
+    setBusy(true);
     try {
-      const response = await api.get('/members/exits/all');
-      if (response.data.success) {
-        setAllExits(response.data.data);
-      }
-    } catch (err: any) {
-      setError('Failed to load all exits');
+      await action();
+    } catch (err) {
+      fail(err, fallback);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleCalculateSummary = async () => {
-    if (!memberId) {
-      setError('Please enter member ID');
-      return;
-    }
+  const saveRates = () => run(async () => {
+    await api.put('/members/exits/fee-rates', rates);
+    setSummary(null);
+    done('Exit fee rates saved. They apply to exits started from now on.');
+    await load();
+  }, 'Failed to save the rates');
 
-    try {
-      const response = await api.get(`/members/${memberId}/exit/summary`);
-      if (response.data.success) {
-        setExitSummary(response.data.data);
-        setError('');
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to calculate summary');
-      setExitSummary(null);
-    }
-  };
+  const calculate = () => run(async () => {
+    const q = new URLSearchParams({ memberNumber: memberNumber.trim(), exitType });
+    if (isTreasurer && feeRate.trim() !== '') q.set('feeRate', feeRate.trim());
+    const res = await api.get(`/members/exits/summary?${q.toString()}`);
+    setSummary(res.data.data);
+    setError('');
+  }, 'Failed to calculate the exit');
 
-  const handleInitiateExit = async () => {
-    if (!canInitiate) {
-      setError('You do not have permission to initiate member exits');
-      return;
-    }
+  const resetForm = () => { setMemberNumber(''); setExitReason(''); setFeeRate(''); setSummary(null); };
 
-    if (!memberId || !exitReason.trim()) {
-      setError('Please enter member ID and exit reason');
-      return;
-    }
-
-    setShowConfirmDialog(true);
-  };
-
-  const handleConfirmExit = async () => {
-    setLoading(true);
-    setShowConfirmDialog(false);
-    
-    try {
-      const response = await api.post(`/members/${memberId}/exit/initiate`, {
-        exitReason,
+  const start = () => {
+    if (!summary) return;
+    if (!window.confirm(`Start the exit of ${summary.memberName}? No money moves until it is approved.`)) return;
+    run(async () => {
+      await api.post(`/members/${summary.memberId}/exit/initiate`, {
+        exitReason, exitType, ...(isTreasurer && feeRate.trim() !== '' ? { feeRate: feeRate.trim() } : {}),
       });
-
-      if (response.data.success) {
-        setSuccess('Member exit initiated successfully');
-        setPendingExits([...pendingExits, response.data.data]);
-        setMemberId('');
-        setExitReason('');
-        setShowInitiateForm(false);
-        setTimeout(() => setSuccess(''), 3000);
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to initiate member exit');
-    } finally {
-      setLoading(false);
-    }
+      resetForm();
+      done('Exit started. A different Treasurer or Admin must now approve it.');
+      await load();
+    }, 'Failed to start the exit');
   };
 
-  const handleApproveExit = async (exitId: number) => {
-    if (!canApprove) {
-      setError('You do not have permission to approve exits');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const response = await api.post(`/members/exit/${exitId}/approve`, {
-        approvalNotes: 'Approved by Treasurer'
-      });
-
-      if (response.data.success) {
-        setSuccess('Member exit approved successfully');
-        setPendingExits(pendingExits.filter(e => e.id !== exitId));
-        setApprovedExits([...approvedExits, response.data.data]);
-        setTimeout(() => setSuccess(''), 3000);
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to approve exit');
-    } finally {
-      setLoading(false);
-    }
+  const saveEdit = () => {
+    if (!editing) return;
+    run(async () => {
+      await api.put(`/members/exit/${editing.exit.id}`, { exitType: editing.exitType, feeRate: editing.feeRate });
+      setEditing(null);
+      done('Exit updated');
+      await load();
+    }, 'Failed to update the exit');
   };
 
-  if (loading && pendingExits.length === 0 && approvedExits.length === 0) {
+  const cancelExit = (exit: ExitRecord) => {
+    if (!window.confirm(`Cancel the pending exit of ${exit.member.firstName} ${exit.member.lastName}?`)) return;
+    run(async () => {
+      await api.delete(`/members/exit/${exit.id}`);
+      done('Pending exit cancelled');
+      await load();
+    }, 'Failed to cancel the exit');
+  };
+
+  const openApprove = (exit: ExitRecord) => run(async () => {
+    const res = await api.get(`/members/exit/${exit.id}/summary`);
+    const s: ExitSummary = res.data.data;
+    setError('');
+    setApproving({ exit, summary: s, deposit: String(s.depositRequired), reference: '', notes: '' });
+  }, 'Failed to load the figures');
+
+  const approve = () => {
+    if (!approving) return;
+    const current = approving;
+    setApproving({ ...current, error: undefined });
+    run(async () => {
+      try {
+        await api.post(`/members/exit/${current.exit.id}/approve`, {
+          depositReceived: current.deposit || '0',
+          depositReference: current.reference,
+          approvalNotes: current.notes,
+        });
+      } catch (err: any) {
+        setApproving({ ...current, error: err?.response?.data?.message || 'Failed to approve the exit' });
+        return;
+      }
+      setApproving(null);
+      done('Exit approved: loan and fee settled, balance paid out, member marked as exited.');
+      await load();
+    }, 'Failed to approve the exit');
+  };
+
+  const revert = () => {
+    if (!reverting) return;
+    run(async () => {
+      try {
+        await api.post(`/members/exit/${reverting.exit.id}/revert`, { reason: reverting.reason });
+        done('Exit reverted. The member, balances and loans are back to how they were before the exit.');
+        await load();
+      } finally {
+        setReverting(null);
+      }
+    }, 'Failed to revert the exit');
+  };
+
+  if (loading) {
     return (
       <div className="flex items-center justify-center h-app">
-        <Loader className="w-8 h-8 animate-spin text-blue-600" />
+        <Loader className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
   }
 
-  if (!canManageExits) {
+  if (!canInitiate) {
     return (
       <div className="p-6 max-w-6xl mx-auto">
         <h1 className="text-3xl font-bold mb-6">Member Exit Management</h1>
-        <div className="bg-red-50 border border-red-200 rounded-lg p-6 flex items-start gap-3">
-          <AlertCircle className="w-6 h-6 text-red-600 mt-0.5 flex-shrink-0" />
-          <div>
-            <p className="text-red-800 font-semibold">Access Denied</p>
-            <p className="text-red-700 text-sm mt-1">Only Credit Committee and Treasurer can manage member exits.</p>
-          </div>
-        </div>
+        <p className="bg-red-50 border border-red-200 rounded-lg p-6 text-red-800">
+          Only the Treasurer, Admin and Credit Committee can manage member exits.
+        </p>
       </div>
     );
   }
 
-  if (loading && pendingExits.length === 0 && approvedExits.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-app">
-        <Loader className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  const pending = exits.filter((e) => !e.approvedBy);
+  const approved = exits.filter((e) => e.approvedBy && e.status !== 'REVERSED');
+  const reverted = exits.filter((e) => e.status === 'REVERSED');
 
   return (
-    <div className="p-6 max-w-6xl mx-auto">
-      <h1 className="text-3xl font-bold mb-6">Member Exit Management</h1>
+    <div className="p-6 max-w-6xl mx-auto space-y-6">
+      <h1 className="text-3xl font-bold">Member Exit Management</h1>
 
       {error && (
-        <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-red-600 mt-0.5 flex-shrink-0" />
           <p className="text-red-800">{error}</p>
         </div>
       )}
-
       {success && (
-        <div className="mb-4 p-4 bg-green-50 border border-green-200 rounded-lg flex items-start gap-3">
+        <div className="p-4 bg-green-50 border border-green-200 rounded-lg flex items-start gap-3">
           <CheckCircle className="w-5 h-5 text-green-600 mt-0.5 flex-shrink-0" />
           <p className="text-green-800">{success}</p>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <div className="bg-white rounded-lg shadow p-6">
-          <p className="text-gray-600 text-sm">Pending Approvals</p>
-          <p className="text-3xl font-bold text-yellow-600">{pendingExits.length}</p>
-        </div>
-        <div className="bg-white rounded-lg shadow p-6">
-          <p className="text-gray-600 text-sm">Approved Exits</p>
-          <p className="text-3xl font-bold text-green-600">{approvedExits.length}</p>
+      <div className="bg-white rounded-lg shadow p-6">
+        <h2 className="text-lg font-semibold">Exit fee (percentage of the outstanding loan)</h2>
+        <p className="text-sm text-gray-600 mb-3">{isTreasurer ? 'Change the standard rates here.' : 'Only the Treasurer can change these rates.'}</p>
+        <div className="flex flex-wrap gap-4 items-end">
+          <label className="text-sm">Staying at Minet (%)
+            <input type="number" min="0" max="100" step="0.01" className={field} disabled={!isTreasurer}
+              value={rates.staysAtMinet} onChange={(e) => setRates({ ...rates, staysAtMinet: e.target.value })} />
+          </label>
+          <label className="text-sm">Leaving Minet too (%)
+            <input type="number" min="0" max="100" step="0.01" className={field} disabled={!isTreasurer}
+              value={rates.leavesMinet} onChange={(e) => setRates({ ...rates, leavesMinet: e.target.value })} />
+          </label>
+          {isTreasurer && (
+            <button onClick={saveRates} disabled={busy} className="bg-primary text-primary-foreground hover:bg-primary/90 px-4 py-2 rounded-lg disabled:bg-gray-400">Save rates</button>
+          )}
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-6 mb-6">
-        {canInitiate ? (
+      <div className="bg-white rounded-lg shadow p-6 space-y-4">
+        <h2 className="text-lg font-semibold flex items-center gap-2"><LogOut className="w-4 h-4" />Start a member exit</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <label className="text-sm">Member number
+            <input className={field} value={memberNumber} placeholder="e.g. 9090"
+              onChange={(e) => { setMemberNumber(e.target.value); setSummary(null); }} />
+          </label>
+          <label className="text-sm">Type of exit
+            <select className={field} value={exitType} onChange={(e) => { setExitType(e.target.value as ExitType); setSummary(null); }}>
+              <option value="STAYS_AT_MINET">{TYPE_LABEL.STAYS_AT_MINET} ({rates.staysAtMinet}%)</option>
+              <option value="LEAVES_MINET">{TYPE_LABEL.LEAVES_MINET} ({rates.leavesMinet}%)</option>
+            </select>
+          </label>
+          {isTreasurer && (
+            <label className="text-sm">Fee % for this member only (optional)
+              <input type="number" min="0" max="100" step="0.01" className={field} value={feeRate} placeholder="Standard rate"
+                onChange={(e) => { setFeeRate(e.target.value); setSummary(null); }} />
+            </label>
+          )}
+          <label className="text-sm">Reason
+            <select className={field} value={exitReason} onChange={(e) => setExitReason(e.target.value)}>
+              <option value="">Select reason</option>
+              <option value="RETIREMENT">Retirement</option>
+              <option value="RESIGNATION">Resignation</option>
+              <option value="TERMINATION">Termination</option>
+              <option value="DECEASED">Deceased</option>
+              <option value="OTHER">Other</option>
+            </select>
+          </label>
+        </div>
+        <button onClick={calculate} disabled={busy || !memberNumber.trim()} className="bg-gray-600 text-white px-4 py-2 rounded-lg disabled:bg-gray-400">
+          Calculate
+        </button>
+        {summary && (
           <>
-            <button
-              onClick={() => setShowInitiateForm(!showInitiateForm)}
-              className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center gap-2"
-            >
-              <LogOut className="w-4 h-4" />
-              Initiate Member Exit
-            </button>
-
-            {showInitiateForm && (
-              <div className="mt-4 p-4 border border-gray-200 rounded-lg">
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Member ID</label>
-              <input
-                type="text"
-                value={memberId}
-                onChange={(e) => setMemberId(e.target.value)}
-                placeholder="Enter member ID (e.g., EMP001)"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
+            <SummaryBox s={summary} />
+            <div className="flex gap-2">
+              <button onClick={start} disabled={busy || !exitReason} className="bg-primary text-primary-foreground hover:bg-primary/90 px-4 py-2 rounded-lg disabled:bg-gray-400">
+                Start exit
+              </button>
+              <button onClick={resetForm} className="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg">Clear</button>
             </div>
-
-            <button
-              onClick={handleCalculateSummary}
-              disabled={!memberId}
-              className="w-full bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 disabled:bg-gray-400 mb-4"
-            >
-              Calculate Exit Summary
-            </button>
-
-            {exitSummary && (
-              <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <h3 className="font-semibold mb-3">Exit Summary for {exitSummary.memberName}</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm mb-3">
-                  <div>
-                    <p className="text-gray-600">Savings Balance</p>
-                    <p className="font-semibold">{formatCurrency(exitSummary.savingsBalance)}</p>
-                  </div>
-                  <div>
-                    <p className="text-gray-600">Outstanding Loan</p>
-                    <p className="font-semibold">{formatCurrency(exitSummary.outstandingLoan)}</p>
-                  </div>
-                  <div>
-                    <p className="text-gray-600">Loan Deduction</p>
-                    <p className="font-semibold">{formatCurrency(exitSummary.loanDeduction)}</p>
-                  </div>
-                  <div>
-                    <p className="text-gray-600">Remaining Payout</p>
-                    <p className="font-semibold">{formatCurrency(exitSummary.remainingPayout)}</p>
-                  </div>
-                  <div>
-                    <p className="text-gray-600">Shares Refund</p>
-                    <p className="font-semibold">{formatCurrency(exitSummary.sharesRefund)}</p>
-                  </div>
-                  <div className="bg-green-50 p-2 rounded">
-                    <p className="text-gray-600">Total Payout</p>
-                    <p className="font-bold text-green-600">{formatCurrency(exitSummary.totalPayout)}</p>
-                  </div>
-                </div>
-
-                {exitSummary.isActiveGuarantor && (
-                  <div className="p-3 bg-red-50 border border-red-200 rounded text-red-800 text-sm mb-3">
-                    ⚠️ Member is an active guarantor for {exitSummary.activeGuarantorCount} loan(s). Cannot exit until guarantor roles are replaced.
-                  </div>
-                )}
-              </div>
-            )}
-
-            {exitSummary && (
-              <>
-                <div className="mb-4">
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Exit Reason</label>
-                  <select
-                    value={exitReason}
-                    onChange={(e) => setExitReason(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-                  >
-                    <option value="">Select reason</option>
-                    <option value="RETIREMENT">Retirement</option>
-                    <option value="RESIGNATION">Resignation</option>
-                    <option value="TERMINATION">Termination</option>
-                    <option value="DECEASED">Deceased</option>
-                    <option value="OTHER">Other</option>
-                  </select>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    onClick={handleInitiateExit}
-                    disabled={loading || !exitReason}
-                    className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
-                  >
-                    {loading ? <Loader className="w-4 h-4 animate-spin inline mr-2" /> : null}
-                    Confirm Exit
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowInitiateForm(false);
-                      setMemberId('');
-                      setExitReason('');
-                      setExitSummary(null);
-                    }}
-                    className="flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-400"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </>
-            )}
-              </div>
-            )}
+            {!exitReason && <p className="text-sm text-gray-600">Select a reason to start the exit.</p>}
           </>
-        ) : (
-          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-yellow-600 mt-0.5 flex-shrink-0" />
-            <p className="text-yellow-800 text-sm">Only Admin and Credit Committee can initiate member exits.</p>
-          </div>
         )}
       </div>
 
-      {pendingExits.length > 0 && (
-        <div className="bg-white rounded-lg shadow mb-6 overflow-hidden">
-          <div className="p-6 border-b bg-yellow-50">
-            <h2 className="text-xl font-semibold">Pending Approvals</h2>
-          </div>
-          <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Member</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Reason</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Total Payout</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Date</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Actions</th>
-              </tr>
+      {canApprove && <PastExits onRecorded={load} />}
+
+      <div className="bg-white rounded-lg shadow overflow-hidden">
+        <div className="p-4 border-b bg-yellow-50"><h2 className="text-lg font-semibold">Pending approval ({pending.length})</h2></div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b text-left">
+              <tr>{['Member', 'Type', 'Fee %', 'Loan', 'Fee', 'Started by', 'Actions'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
             </thead>
             <tbody className="divide-y">
-              {pendingExits.map((exit) => (
-                <tr key={exit.id} className="hover:bg-gray-50">
-                  <td className="px-6 py-4 text-sm font-medium text-gray-900">
-                    {exit.member.firstName} {exit.member.lastName}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">{exit.exitReason}</td>
-                  <td className="px-6 py-4 text-sm font-semibold text-green-600">
-                    {formatCurrency(exit.totalPayout)}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
-                    {new Date(exit.createdAt).toLocaleDateString()}
-                  </td>
-                  <td className="px-6 py-4 text-sm">
-                    <button
-                      onClick={() => handleApproveExit(exit.id)}
-                      disabled={loading}
-                      className="text-green-600 hover:text-green-700 disabled:text-gray-400 flex items-center gap-1"
-                    >
-                      <CheckCheck className="w-4 h-4" />
-                      Approve
-                    </button>
+              {pending.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">No exits waiting.</td></tr>}
+              {pending.map((e) => (
+                <tr key={e.id}>
+                  <td className="px-4 py-3 font-medium">{e.member.firstName} {e.member.lastName} ({e.member.memberNumber || e.member.employeeId})</td>
+                  <td className="px-4 py-3">{e.exitType ? TYPE_LABEL[e.exitType] : 'Not set: edit it'}</td>
+                  <td className="px-4 py-3">{e.feeRate != null ? `${Number(e.feeRate)}%` : '-'}</td>
+                  <td className="px-4 py-3">{formatCurrency(e.outstandingLoan)}</td>
+                  <td className="px-4 py-3">{formatCurrency(e.exitFee || 0)}</td>
+                  <td className="px-4 py-3">{personName(e.initiatedBy)}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex gap-3">
+                      {canApprove && (
+                        <button onClick={() => openApprove(e)} disabled={busy} className="text-green-700 flex items-center gap-1">
+                          <CheckCheck className="w-4 h-4" />Approve
+                        </button>
+                      )}
+                      {isTreasurer && (
+                        <button onClick={() => setEditing({ exit: e, exitType: e.exitType || 'STAYS_AT_MINET', feeRate: e.feeRate != null ? String(Number(e.feeRate)) : rates.staysAtMinet })}
+                          className="text-primary">Edit fee</button>
+                      )}
+                      {canApprove && <button onClick={() => cancelExit(e)} disabled={busy} className="text-red-700">Cancel</button>}
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          </div>
         </div>
-      )}
+      </div>
 
-      {approvedExits.length > 0 && (
+      <div className="bg-white rounded-lg shadow overflow-hidden">
+        <div className="p-4 border-b bg-green-50"><h2 className="text-lg font-semibold">Approved exits ({approved.length})</h2></div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b text-left">
+              <tr>{['Member', 'Reason', 'Fee', 'Deposited', 'Paid to member', 'Approved by', 'Date', 'Actions'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y">
+              {approved.length === 0 && <tr><td colSpan={8} className="px-4 py-6 text-center text-gray-500">None yet.</td></tr>}
+              {approved.map((e) => (
+                <tr key={e.id}>
+                  <td className="px-4 py-3 font-medium">{e.member.firstName} {e.member.lastName} ({e.member.memberNumber || e.member.employeeId})</td>
+                  <td className="px-4 py-3">{e.exitReason}</td>
+                  <td className="px-4 py-3">{e.exitFee == null ? 'Record only' : `${formatCurrency(e.exitFee)}${e.feeRate != null ? ` (${Number(e.feeRate)}%)` : ''}`}</td>
+                  <td className="px-4 py-3">{formatCurrency(e.depositReceived || 0)}</td>
+                  <td className="px-4 py-3 font-semibold">{formatCurrency(e.totalPayout)}</td>
+                  <td className="px-4 py-3">{personName(e.approvedBy)}</td>
+                  <td className="px-4 py-3">{e.exitDate || e.approvedAt ? new Date((e.exitDate || e.approvedAt) as string).toLocaleDateString() : '-'}</td>
+                  <td className="px-4 py-3">
+                    {canApprove && <button onClick={() => setReverting({ exit: e, reason: '' })} disabled={busy} className="text-primary">Revert</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {reverted.length > 0 && (
         <div className="bg-white rounded-lg shadow overflow-hidden">
-          <div className="p-6 border-b bg-green-50">
-            <h2 className="text-xl font-semibold">Approved Exits</h2>
-          </div>
+          <div className="p-4 border-b bg-gray-50"><h2 className="text-lg font-semibold">Reverted exits ({reverted.length})</h2></div>
           <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Member</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Reason</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Total Payout</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Approved By</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {approvedExits.map((exit) => (
-                <tr key={exit.id} className="hover:bg-gray-50">
-                  <td className="px-6 py-4 text-sm font-medium text-gray-900">
-                    {exit.member.firstName} {exit.member.lastName}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">{exit.exitReason}</td>
-                  <td className="px-6 py-4 text-sm font-semibold text-green-600">
-                    {formatCurrency(exit.totalPayout)}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
-                    {exit.approvedBy ? `${exit.approvedBy.firstName} ${exit.approvedBy.lastName}` : '-'}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
-                    {exit.approvedAt ? new Date(exit.approvedAt).toLocaleDateString() : '-'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 border-b text-left">
+                <tr>{['Member', 'Reverted by', 'Date', 'Reason for reverting'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
+              </thead>
+              <tbody className="divide-y">
+                {reverted.map((e) => (
+                  <tr key={e.id}>
+                    <td className="px-4 py-3 font-medium">{e.member.firstName} {e.member.lastName} ({e.member.memberNumber || e.member.employeeId})</td>
+                    <td className="px-4 py-3">{personName(e.revertedBy)}</td>
+                    <td className="px-4 py-3">{e.revertedAt ? new Date(e.revertedAt).toLocaleDateString() : '-'}</td>
+                    <td className="px-4 py-3">{e.revertReason || '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* All Exits Report */}
-      {allExits.length > 0 && (
-        <div className="bg-white rounded-lg shadow overflow-hidden mt-6">
-          <div className="p-6 border-b bg-blue-50">
-            <h2 className="text-xl font-semibold text-blue-800">All Exits Report</h2>
-          </div>
-          <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Member</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Employee ID</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Reason</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Total Payout</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Initiated By</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Status</th>
-                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {allExits.map((exit) => (
-                <tr key={exit.id} className="hover:bg-gray-50">
-                  <td className="px-6 py-4 text-sm font-medium text-gray-900">
-                    {exit.member.firstName} {exit.member.lastName}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">{exit.member.employeeId}</td>
-                  <td className="px-6 py-4 text-sm text-gray-600">{exit.exitReason}</td>
-                  <td className="px-6 py-4 text-sm font-semibold text-green-600">
-                    {formatCurrency(exit.totalPayout)}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
-                    {exit.initiatedBy ? `${exit.initiatedBy.firstName} ${exit.initiatedBy.lastName}` : '-'}
-                  </td>
-                  <td className="px-6 py-4 text-sm">
-                    <span className={`px-2 py-1 rounded ${
-                      exit.status === 'APPROVED' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
-                    }`}>
-                      {exit.status}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
-                    {new Date(exit.createdAt).toLocaleDateString()}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </div>
-      )}
-
-      {/* Confirmation Dialog */}
-      {showConfirmDialog && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4 p-6">
-            <div className="flex items-start gap-3 mb-4">
-              <AlertCircle className="w-6 h-6 text-orange-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <h3 className="text-lg font-semibold">Confirm Member Exit</h3>
-                <p className="text-sm text-gray-600 mt-1">This action cannot be easily undone.</p>
-              </div>
-            </div>
-
-            <div className="bg-gray-50 rounded-lg p-4 mb-4 space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-600">Member:</span>
-                <span className="font-semibold">{exitSummary?.memberName || memberId}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-600">Exit Reason:</span>
-                <span className="font-semibold">{exitReason}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-600">Total Payout:</span>
-                <span className="font-semibold text-green-600">
-                  {formatCurrency(exitSummary?.totalPayout)}
-                </span>
-              </div>
-              {exitSummary?.isActiveGuarantor && (
-                <div className="pt-2 mt-2 border-t border-gray-200 text-orange-700 text-xs">
-                  ⚠️ This member is still an active guarantor for {exitSummary.activeGuarantorCount} loan(s).
-                  Their pledge(s) will need to be reallocated separately after exit.
-                </div>
-              )}
-            </div>
-
+      {reverting && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-3">
+            <h3 className="text-lg font-semibold">Revert exit: {reverting.exit.member.firstName} {reverting.exit.member.lastName}</h3>
+            <p className="text-sm text-gray-700">
+              The member becomes active again. Savings, shares, loans and guarantors go back to how they were before the exit,
+              and the exit deposit, loan repayment, fee and payout are reversed in the ledger.
+              If any money actually changed hands, sort that out with the member.
+            </p>
+            <label className="text-sm block">Reason for reverting (required)
+              <textarea className={field} rows={3} value={reverting.reason}
+                onChange={(e) => setReverting({ ...reverting, reason: e.target.value })} />
+            </label>
             <div className="flex gap-2">
-              <button
-                onClick={handleConfirmExit}
-                disabled={loading}
-                className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 disabled:bg-gray-400 flex items-center justify-center gap-2"
-              >
-                {loading ? <Loader className="w-4 h-4 animate-spin" /> : null}
-                Yes, Confirm Exit
+              <button onClick={revert} disabled={busy || !reverting.reason.trim()}
+                className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90 px-4 py-2 rounded-lg disabled:bg-gray-400">
+                {busy ? 'Reverting...' : 'Revert exit'}
               </button>
-              <button
-                onClick={() => setShowConfirmDialog(false)}
-                disabled={loading}
-                className="flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-400"
-              >
-                Cancel
+              <button onClick={() => setReverting(null)} disabled={busy} className="flex-1 bg-gray-200 px-4 py-2 rounded-lg">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editing && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-3">
+            <h3 className="text-lg font-semibold">Edit exit fee: {editing.exit.member.firstName} {editing.exit.member.lastName}</h3>
+            <label className="text-sm block">Type of exit
+              <select className={field} value={editing.exitType}
+                onChange={(e) => {
+                  const t = e.target.value as ExitType;
+                  setEditing({ ...editing, exitType: t, feeRate: t === 'STAYS_AT_MINET' ? rates.staysAtMinet : rates.leavesMinet });
+                }}>
+                <option value="STAYS_AT_MINET">{TYPE_LABEL.STAYS_AT_MINET}</option>
+                <option value="LEAVES_MINET">{TYPE_LABEL.LEAVES_MINET}</option>
+              </select>
+            </label>
+            <label className="text-sm block">Fee (% of the loan)
+              <input type="number" min="0" max="100" step="0.01" className={field} value={editing.feeRate}
+                onChange={(e) => setEditing({ ...editing, feeRate: e.target.value })} />
+            </label>
+            <div className="flex gap-2">
+              <button onClick={saveEdit} disabled={busy} className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90 px-4 py-2 rounded-lg">Save</button>
+              <button onClick={() => setEditing(null)} className="flex-1 bg-gray-200 px-4 py-2 rounded-lg">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {approving && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6 space-y-3 max-h-[90vh] overflow-y-auto">
+            <h3 className="text-lg font-semibold">Approve and settle exit</h3>
+            <SummaryBox s={approving.summary} />
+            <label className="text-sm block">Amount the member has deposited for this exit (KES)
+              <input type="number" min="0" step="0.01" className={field} value={approving.deposit}
+                onChange={(e) => setApproving({ ...approving, deposit: e.target.value })} />
+            </label>
+            <label className="text-sm block">Deposit reference (optional)
+              <input className={field} value={approving.reference} onChange={(e) => setApproving({ ...approving, reference: e.target.value })} />
+            </label>
+            <label className="text-sm block">Notes (optional)
+              <input className={field} value={approving.notes} onChange={(e) => setApproving({ ...approving, notes: e.target.value })} />
+            </label>
+            <p className="text-sm text-red-700">
+              Approving records the deposit and the payout as real bank movements, repays the loan and closes the membership.
+              Approve only once the deposit has been received. Whoever started the exit cannot approve it.
+            </p>
+            {approving.error && (
+              <p role="alert" className="p-3 bg-red-50 border border-red-300 rounded-lg text-sm text-red-800 font-medium">{approving.error}</p>
+            )}
+            <div className="flex gap-2">
+              <button onClick={approve} disabled={busy || Number(approving.deposit || 0) < Number(approving.summary.depositRequired)}
+                className="flex-1 bg-green-600 text-white px-4 py-2 rounded-lg disabled:bg-gray-400">
+                {busy ? 'Processing...' : 'Approve and settle'}
               </button>
+              <button onClick={() => setApproving(null)} disabled={busy} className="flex-1 bg-gray-200 px-4 py-2 rounded-lg">Close</button>
             </div>
           </div>
         </div>
