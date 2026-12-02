@@ -72,7 +72,9 @@ function SummaryBox({ s }: { s: ExitSummary }) {
       <h3 className="font-semibold mb-2">{s.memberName} ({s.memberNumber})</h3>
       {row('Savings', s.savingsBalance)}
       {row('Outstanding loan', s.outstandingLoan)}
-      {row(`Exit fee (${Number(s.feeRate)}% of the loan, goes to loan interest)`, s.exitFee)}
+      {Number(s.outstandingLoan) > 0
+        ? row(`Exit fee (${Number(s.feeRate)}% of the loan, goes to loan interest)`, s.exitFee)
+        : row('Exit fee (no loan, so no fee)', 0)}
       {row('Loan + fee, taken from savings', s.loanAndFee, true)}
       {row('Member must first deposit', s.depositRequired, true)}
       <div className="border-t my-2" />
@@ -146,6 +148,24 @@ export default function MemberExit() {
   };
 
   useEffect(() => { load(); }, [refreshKey]);
+
+  const [members, setMembers] = useState<{ memberNumber: string; name: string }[]>([]);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  useEffect(() => {
+    api.get('/members').then((res) => {
+      const list = Array.isArray(res.data?.data) ? res.data.data : res.data?.data?.content || [];
+      setMembers(list
+        .filter((m: any) => m.memberNumber && m.status !== 'EXITED')
+        .map((m: any) => ({ memberNumber: String(m.memberNumber), name: `${m.firstName || ''} ${m.lastName || ''}`.trim() }))
+        .sort((a: any, b: any) => a.name.localeCompare(b.name)));
+    }).catch(() => { /* picker stays empty; typing a number still works */ });
+  }, []);
+  const chosen = members.find((m) => m.memberNumber === memberNumber);
+  const matches = members.filter((m) => {
+    const q = memberSearch.trim().toLowerCase();
+    return !q || m.name.toLowerCase().includes(q) || m.memberNumber.toLowerCase().includes(q);
+  }).slice(0, 50);
 
   const run = async (action: () => Promise<void>, fallback: string) => {
     setBusy(true);
@@ -290,7 +310,7 @@ export default function MemberExit() {
 
       <div className="bg-white rounded-lg shadow p-6">
         <h2 className="text-lg font-semibold">Exit fee (percentage of the outstanding loan)</h2>
-        <p className="text-sm text-gray-600 mb-3">{isTreasurer ? 'Change the standard rates here.' : 'Only the Treasurer can change these rates.'}</p>
+        <p className="text-sm text-gray-600 mb-3">{isTreasurer ? 'Change the standard rates here.' : 'Only the Treasurer can change these rates.'} The fee is charged only on a loan the member still owes. A member with no loan pays no exit fee.</p>
         <div className="flex flex-wrap gap-4 items-end">
           <label className="text-sm">Staying at Minet (%)
             <input type="number" min="0" max="100" step="0.01" className={field} disabled={!isTreasurer}
@@ -309,10 +329,26 @@ export default function MemberExit() {
       <div className="bg-white rounded-lg shadow p-6 space-y-4">
         <h2 className="text-lg font-semibold flex items-center gap-2"><LogOut className="w-4 h-4" />Start a member exit</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <label className="text-sm">Member number
-            <input className={field} value={memberNumber} placeholder="e.g. 9090"
-              onChange={(e) => { setMemberNumber(e.target.value); setSummary(null); }} />
-          </label>
+          <div className="text-sm relative">
+            <label htmlFor="exit-member">Member (search by name or number)</label>
+            <input id="exit-member" className={field} autoComplete="off" placeholder="Type a name or number"
+              value={pickerOpen ? memberSearch : chosen ? `${chosen.memberNumber} - ${chosen.name}` : memberNumber}
+              onFocus={() => { setMemberSearch(''); setPickerOpen(true); }}
+              onBlur={() => setTimeout(() => setPickerOpen(false), 150)}
+              onChange={(e) => { setMemberSearch(e.target.value); setMemberNumber(''); setSummary(null); setPickerOpen(true); }} />
+            {pickerOpen && (
+              <ul className="absolute z-20 mt-1 w-full max-h-64 overflow-auto bg-white border border-gray-300 rounded-lg shadow-lg">
+                {matches.length === 0 && <li className="px-3 py-2 text-gray-500">No member found</li>}
+                {matches.map((m) => (
+                  <li key={m.memberNumber}
+                    onMouseDown={(e) => { e.preventDefault(); setMemberNumber(m.memberNumber); setPickerOpen(false); setSummary(null); }}
+                    className="px-3 py-2 cursor-pointer hover:bg-gray-100">
+                    <span className="font-mono">{m.memberNumber}</span> - {m.name}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <label className="text-sm">Type of exit
             <select className={field} value={exitType} onChange={(e) => { setExitType(e.target.value as ExitType); setSummary(null); }}>
               <option value="STAYS_AT_MINET">{TYPE_LABEL.STAYS_AT_MINET} ({rates.staysAtMinet}%)</option>
