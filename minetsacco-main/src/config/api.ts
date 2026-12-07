@@ -101,7 +101,43 @@ export const getAuthToken = (): string | null => {
 // before Capacitor/window was fully ready
 api.defaults.baseURL = getApiBaseUrl();
 
+/** Seconds since 1970 when this JWT stops working, or null if it cannot be read. */
+const tokenExpiry = (token: string): number | null => {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp === 'number' ? payload.exp : null;
+  } catch (_) {
+    return null;
+  }
+};
+
+/**
+ * Logins last 12 hours (set on the server). When the token for this portal has run out, clear it
+ * and send the person to the right login page, even if the tab was left open and idle.
+ */
+export const logoutIfExpired = (): boolean => {
+  const token = getAuthToken();
+  if (!token) return false;
+  const exp = tokenExpiry(token);
+  if (exp === null || Date.now() < exp * 1000) return false;
+  const path = window.location.pathname;
+  if (path === '/login' || path === '/member/login') return false;
+  const member = isMemberPortalPath(path);
+  localStorage.removeItem(member ? 'member_session' : 'session');
+  localStorage.removeItem('token');
+  window.location.href = member ? '/member/login?expired=1' : '/login?expired=1';
+  return true;
+};
+
+if (typeof window !== 'undefined') {
+  setInterval(logoutIfExpired, 60_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) logoutIfExpired(); });
+}
+
 api.interceptors.request.use((config) => {
+  if (logoutIfExpired()) {
+    return Promise.reject(new axios.Cancel('Session expired'));
+  }
   const token = getAuthToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
